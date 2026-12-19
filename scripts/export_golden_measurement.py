@@ -1,0 +1,109 @@
+"""Export measurement-pipeline golden vectors for the Kotlin port (ADR_003).
+
+    uv run python scripts/export_golden_measurement.py golden/
+
+Writes ``measurement/pos{N}.wav`` (simulated sweep recordings, 16-bit, read back so
+Python and Kotlin process identical samples) and ``measurement.json`` with the
+expected output of every stage. Each stage also gets its own Python-computed
+input, so a port mismatch points at exactly one stage.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+from scipy import signal
+
+from ambience_dsp.analysis import AnalysisContext, analyze
+from ambience_dsp.analysis.base import local_deviation
+from ambience_dsp.analysis.decay import band_decay
+from ambience_dsp.core import FrequencyResponse, jsonable
+from ambience_dsp.fitting import FitConstraints, PeqFitter
+from ambience_dsp.io.wav import read_wav, write_wav
+from ambience_dsp.measurement import LogSweep, assess
+from ambience_dsp.response import FractionalOctave, PowerAverage, RoomEqSmoothing, TimeWindow, ir_to_response
+from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints
+from ambience_dsp.sim import SimMode, SimulatedRoom, simulate_recording
+from ambience_dsp.targets import HouseCurve, RolloffTarget, align
+
+SWEEP = LogSweep(duration_s=2.0, pre_silence_s=0.5, post_silence_s=1.0)
+ROOM = SimulatedRoom(modes=(SimMode(42, 2.5, 10), SimMode(63, 3.5, 12), SimMode(97, 2.0, 9), SimMode(141, 1.5, 8)))
+POSITIONS = 3
+DELAY_S = 0.21
+
+
+def peaks_case(x: np.ndarray, prominence: float) -> dict:
+    p, props = signal.find_peaks(x, prominence=prominence)
+    w = signal.peak_widths(x, p, rel_height=0.5) if p.size else (np.array([]),) * 4
+    return {"x": x, "prominence": prominence, "peaks": p, "prominences": props["prominences"],
+            "left_ips": w[2], "right_ips": w[3]}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out", type=Path)
+    out = ap.parse_args().out
+    (out / "measurement").mkdir(parents=True, exist_ok=True)
+
+    session = MeasurementSession(SessionConfig(excitation=SWEEP))
+    positions = []
+    for p in range(POSITIONS):
+        path = out / "measurement" / f"pos{p}.wav"
+        write_wav(path, simulate_recording(ROOM, SWEEP.signal(), position=p, seed=p, delay_s=DELAY_S), SWEEP.fs)
+        rec, fs = read_wav(path)
+        ir = SWEEP.extract_ir(rec, 1.0)
+        q = assess(rec, ir, fs, SWEEP.pre_silence_s)
+        m = session.add_recording(rec, fs, f"Position {p + 1}")
+        positions.append({
+            "wav": path.name, "source_peak_index": ir.meta["source_peak_index"], "peak_index": ir.peak_index,
+            "delay_s": ir.delay_s, "ir_head": ir.samples[:2400], "ir_length": ir.samples.size,
+            "response_db": m.response.magnitude_db,
+            "quality": {"peak_dbfs": q.peak_dbfs, "clip_fraction": q.clip_fraction, "ir_snr_db": q.ir_snr_db,
+                        "band_snr_db": {str(k): v for k, v in q.band_snr_db.items()}, "issues": list(q.issues)},
+        })
+
+    freqs = session.measurements[0].response.freqs
+    avg = session.average()
+    report = session.analyze()
+    fine, dev = local_deviation(avg)
+    ctx_metrics = {k: v for k, v in report.metrics.items() if k != "position_spread"}
+
+    c = derive_constraints(report, FitConstraints(fs=SWEEP.fs))
+    target = RolloffTarget(HouseCurve(), float(report.metrics["low_cutoff_hz"]))
+    measured = RoomEqSmoothing().apply(avg)
+    target_db = align(target.evaluate(freqs), measured)
+    fit = PeqFitter().fit(measured, target_db, c)
+
+    ir0 = session.measurements[0].ir
+    rng = np.random.default_rng(3)
+    data = {
+        "sweep": {"params": SWEEP.to_dict(), "body_head": SWEEP.sweep()[:2000], "body_length": SWEEP.sweep().size,
+                  "signal_length": SWEEP.signal().size},
+        "delay_s": DELAY_S,
+        "freqs": freqs,
+        "positions": positions,
+        "window": {"left_s": TimeWindow().left_s, "right_s": TimeWindow().right_s, "taper": TimeWindow().taper},
+        "average_db": avg.magnitude_db,
+        "smoothing": {"room_eq": RoomEqSmoothing().apply(avg).magnitude_db,
+                      "frac3_power": FractionalOctave(3, "power").apply(avg).magnitude_db,
+                      "frac1_db": FractionalOctave(1, "db").apply(avg).magnitude_db},
+        "local_deviation": {"fine": fine, "dev": dev},
+        "peaks": [peaks_case(dev, 3.0), peaks_case(-dev, 6.0), peaks_case(rng.normal(0, 2, 300), 1.5),
+                  peaks_case(np.array([0, 1, 1, 1, 0, 2, 2, 0, 3, 0.0]), 0.5)],
+        "decay": {"ir": ir0.samples, "fs": ir0.fs, "peak_index": ir0.peak_index,
+                  "rt60_s": {str(b): band_decay(ir0, b).rt60_s for b in (63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0)}},
+        "analysis": {"metrics": ctx_metrics,
+                     "findings": [{"kind": f.kind, "frequency_hz": f.frequency_hz, "severity": f.severity.value}
+                                  for f in report.findings]},
+        "fit": {"constraints": c.to_dict(), "target": target.to_dict(), "measured_db": measured.magnitude_db,
+                "target_db": target_db, "filters": fit.filters.to_dict(), "metrics": dict(fit.metrics)},
+    }
+    (out / "measurement.json").write_text(json.dumps(jsonable(data)))
+    print(f"wrote {out / 'measurement.json'} and {POSITIONS} recordings")
+    print("fit:", {k: round(v, 2) for k, v in fit.metrics.items()})
+
+
+if __name__ == "__main__":
+    main()

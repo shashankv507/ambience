@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Ambience"
-include(":dsp", ":engine", ":data", ":app")
+include(":dsp", ":acoustics", ":audio", ":engine", ":data", ":app")
