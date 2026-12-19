@@ -58,8 +58,10 @@ class EqService : LifecycleService() {
         val engine = graph.engine
         engine.attachGlobal()
         lifecycleScope.launch {
+            graph.applied.collectLatest { engine.apply(it) }
+        }
+        lifecycleScope.launch {
             graph.active.collectLatest { active ->
-                engine.apply(active.bands)
                 val style = active.chain.layers.lastOrNull()?.name ?: "Flat"
                 val corr = active.state.setupFor(active.device.key).let { s ->
                     if (s.profileId != null && s.correctionEnabled) " · room ${(s.correctionStrength * 100).toInt()}%" else ""

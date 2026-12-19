@@ -50,7 +50,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         graph.engine.release()
         if (repository.state.value.enabled) {
             graph.engine.attachGlobal()
-            graph.engine.apply(active.value.bands)
+            graph.engine.apply(graph.applied.value)
         }
     }
 }

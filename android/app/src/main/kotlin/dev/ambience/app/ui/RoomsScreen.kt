@@ -22,8 +22,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ambience.app.AppViewModel
+import dev.ambience.app.measure.MeasureViewModel
 import dev.ambience.data.StoredProfile
 
 @Composable
@@ -33,15 +36,23 @@ fun RoomsScreen(vm: AppViewModel, toast: (String) -> Unit, modifier: Modifier = 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importProfile(uri, toast)
     }
+    var measureRun by rememberSaveable { mutableStateOf<Int?>(null) }
+    var runs by rememberSaveable { mutableStateOf(0) }
+    measureRun?.let { run ->
+        val mvm: MeasureViewModel = viewModel(key = "measure-$run")
+        MeasureScreen(mvm, onClose = { measureRun = null }, modifier)
+        return
+    }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("Room profiles", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp))
         Text(
-            "Measure a room with scripts/analyze.py (see docs/measurement-cli.md), copy profile.json to the phone, " +
-                "and import it here. In-app measurement arrives in M2.",
+            "Measure how ${active.device.name} sounds in this room with the phone's microphone. Ambience finds the " +
+                "booming frequencies and builds a correction you can blend in on Home.",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp),
         )
-        Button({ picker.launch(arrayOf("application/json", "text/plain", "*/*")) }, Modifier.padding(16.dp)) {
-            Text("Import profile.json")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(16.dp)) {
+            Button({ runs += 1; measureRun = runs }) { Text("Measure this room") }
+            OutlinedButton({ picker.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Import profile") }
         }
         profiles.forEach { p ->
             ProfileCard(p, inUse = active.state.setupFor(active.device.key).profileId == p.id,

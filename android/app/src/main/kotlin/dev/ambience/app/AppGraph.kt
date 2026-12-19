@@ -1,6 +1,8 @@
 package dev.ambience.app
 
 import android.content.Context
+import dev.ambience.audio.AndroidMeasurementIo
+import dev.ambience.audio.MeasurementIo
 import dev.ambience.data.AmbienceRepository
 import dev.ambience.data.AppState
 import dev.ambience.data.OutputDevice
@@ -16,6 +18,7 @@ import dev.ambience.engine.EqEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -43,6 +46,7 @@ class AppGraph(context: Context) {
     val repository = AmbienceRepository(File(context.filesDir, "ambience"))
     val devices = OutputDeviceMonitor(context)
     val engine: EqEngine = DynamicsProcessingEngine(bandCount = repository.state.value.bandCount)
+    val measurementIo: MeasurementIo = AndroidMeasurementIo(context)
 
     val active: StateFlow<ActiveOutput> = combine(
         repository.state, repository.userStyles, repository.profiles, devices.current,
@@ -61,4 +65,16 @@ class AppGraph(context: Context) {
     }
 
     val enabled = repository.state.map { it.enabled }
+
+    private val override = MutableStateFlow<BandEqConfig?>(null)
+
+    /**
+     * What the engine should apply: normally the active output's config; during a
+     * measurement an override (flat bypass for sweeps, correction-only for
+     * verification). The service is the single owner of the engine and applies this.
+     */
+    val applied: StateFlow<BandEqConfig> = combine(active, override) { a, o -> o ?: a.bands }
+        .stateIn(scope, SharingStarted.Eagerly, active.value.bands)
+
+    fun setOverride(config: BandEqConfig?) { override.value = config }
 }

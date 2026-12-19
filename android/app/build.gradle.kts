@@ -25,6 +25,7 @@ android {
 dependencies {
     implementation(project(":engine"))
     implementation(project(":data"))
+    implementation(project(":audio"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

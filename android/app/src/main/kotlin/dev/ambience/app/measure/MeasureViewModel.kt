@@ -1,0 +1,172 @@
+package dev.ambience.app.measure
+
+import android.app.Application
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.ambience.acoustics.io.Wav
+import dev.ambience.acoustics.measure.LogSweep
+import dev.ambience.acoustics.response.PowerAverage
+import dev.ambience.acoustics.session.Measurement
+import dev.ambience.acoustics.session.MeasurementSession
+import dev.ambience.acoustics.session.RoomProfile
+import dev.ambience.acoustics.session.SessionConfig
+import dev.ambience.acoustics.session.Verification
+import dev.ambience.app.EqService
+import dev.ambience.app.graph
+import dev.ambience.audio.Recording
+import dev.ambience.dsp.BandEqConfig
+import dev.ambience.dsp.Chain
+import dev.ambience.dsp.ChainConfig
+import dev.ambience.dsp.DynamicsProcessingRenderer
+import dev.ambience.dsp.Layers
+import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Drives the measurement wizard: level check → positions → analysis → save → verify.
+ * All sweeps play with our EQ bypassed (override), except verification, which plays
+ * through the room correction alone.
+ */
+class MeasureViewModel(app: Application) : AndroidViewModel(app) {
+    private val graph = app.graph
+    private val io = graph.measurementIo
+    private val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+    private val recordingsDir = File(app.filesDir, "measurements/$stamp")
+    private val device = graph.active.value.device
+    private val session = MeasurementSession(
+        SessionConfig(excitation = Sweeps.MEASUREMENT),
+        device = mapOf("output" to device.name, "output_key" to device.key, "phone" to Build.MODEL),
+    )
+    private var profile: RoomProfile? = null
+
+    private val _ui = MutableStateFlow(MeasureUi(outputName = device.name, micDescription = describeMic()))
+    val ui: StateFlow<MeasureUi> = _ui
+
+    fun checkLevel() = run("Playing a short test sweep…") {
+        val rec = sweep(Sweeps.LEVEL_CHECK, bypass = true)
+        val m = withContext(Dispatchers.Default) {
+            MeasurementSession(SessionConfig(excitation = Sweeps.LEVEL_CHECK)).process(rec.samples, rec.fs)
+        }
+        _ui.update { it.copy(step = Step.LEVEL, level = judgeLevel(m.quality)) }
+    }
+
+    fun measurePosition() = run("Measuring position ${session.measurements.size + 1}…") {
+        val rec = sweep(Sweeps.MEASUREMENT, bypass = true)
+        val label = "Position ${session.measurements.size + 1}"
+        val m = withContext(Dispatchers.Default) { session.process(rec.samples, rec.fs, label) }
+        save(rec, label)
+        session.add(m)
+        refreshPositions()
+    }
+
+    fun removePosition(label: String) { session.remove(label); refreshPositions() }
+
+    fun analyze(name: String) = run("Analysing the room…") {
+        val p = withContext(Dispatchers.Default) { session.buildProfile(name) }
+        profile = p
+        val f = p.measured.freqs
+        _ui.update {
+            it.copy(step = Step.RESULT, verify = null, savedProfileId = null, result = ProfileResult(
+                p.name, Curve(f, p.measured.db), Curve(f, p.targetDb), Curve(f, p.predicted.db), p.report.findings,
+                p.fitMetrics, p.correction, p.constraints.lowLimitHz))
+        }
+    }
+
+    /** Stores the profile and turns it on for the output that was measured. */
+    fun saveProfile() = run("Saving…") {
+        val p = profile ?: return@run
+        val stored = graph.repository.importProfile(p.toDocument())
+        graph.repository.updateSetup(device.key) { it.copy(profileId = stored.id, correctionEnabled = true) }
+        _ui.update { it.copy(savedProfileId = stored.id) }
+    }
+
+    /** Re-measures at the main position with only the correction active and compares with the prediction. */
+    fun verify() = run("Checking the correction…") {
+        val p = profile ?: return@run
+        ensureEngineAttached()
+        val state = graph.repository.state.value
+        val curve = Chain.combine(ChainConfig(listOf(Layers.correction(p.correction)), state.safety))
+        val rec = sweep(Sweeps.MEASUREMENT, bypass = false, config = DynamicsProcessingRenderer(nBands = state.bandCount).render(curve))
+        save(rec, "Verification")
+        val v = withContext(Dispatchers.Default) {
+            val m = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT)).process(rec.samples, rec.fs, "Verification")
+            val after = PowerAverage.combine(listOf(m.response))
+            val result = Verification.verify(p, after)
+            val f = p.measured.freqs
+            val smoothed = dev.ambience.acoustics.response.RoomEqSmoothing().apply(after.interpolate(f))
+            VerifyResult(Curve(f, p.measured.db), Curve(f, smoothed.db), Curve(f, p.predicted.db),
+                result.peakRmsBeforeDb, result.peakRmsAfterDb, result.predictionErrorRmsDb, result.improved)
+        }
+        _ui.update { it.copy(verify = v) }
+    }
+
+    fun dismissError() = _ui.update { it.copy(error = null) }
+
+    fun back() = _ui.update { it.copy(step = Step.entries[maxOf(it.step.ordinal - 1, 0)]) }
+
+    fun goTo(step: Step) = _ui.update { it.copy(step = step) }
+
+    // -- internals ---------------------------------------------------------------
+
+    private suspend fun sweep(sweep: LogSweep, bypass: Boolean, config: BandEqConfig? = null): Recording {
+        val override = config ?: if (bypass) BandEqConfig.bypass(graph.active.value.bands.limiter) else null
+        graph.setOverride(override)
+        try {
+            delay(400) // let the service apply the override before the sweep starts
+            return io.playAndRecord(sweep.signal(), sweep.fs, tailS = Sweeps.TAIL_S) { lvl -> _ui.update { it.copy(input = lvl) } }
+        } finally {
+            graph.setOverride(null)
+            _ui.update { it.copy(input = null) }
+        }
+    }
+
+    private suspend fun ensureEngineAttached() {
+        if (!graph.repository.state.value.enabled) {
+            graph.repository.updateState { it.copy(enabled = true) }
+            EqService.start(getApplication())
+        }
+        withTimeoutOrNull(4000) { while (graph.engine.status.value.global?.attached != true && graph.engine.status.value.attachedCount == 0) delay(100) }
+    }
+
+    private fun refreshPositions() = _ui.update { ui ->
+        ui.copy(step = Step.POSITIONS, positions = session.measurements.map { it.toResult() })
+    }
+
+    private fun Measurement.toResult(): PositionResult {
+        val smoothed = dev.ambience.acoustics.response.FractionalOctave(12.0).apply(response)
+        return PositionResult(label, quality, Curve(smoothed.freqs, smoothed.db))
+    }
+
+    private suspend fun save(rec: Recording, label: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            recordingsDir.mkdirs()
+            File(recordingsDir, label.lowercase().replace(' ', '_') + ".wav")
+                .writeBytes(Wav.writeFloat(FloatArray(rec.samples.size) { rec.samples[it].toFloat() }, rec.fs))
+        }
+    }
+
+    private fun describeMic(): String {
+        val mic = io.microphones().firstOrNull() ?: return "No microphone found"
+        return mic.name + if (mic.unprocessed) " (raw input)" else " (processed input: bass readings less reliable)"
+    }
+
+    private fun run(busy: String, block: suspend () -> Unit) {
+        if (_ui.value.busy != null) return
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = busy, error = null) }
+            try { block() } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
+            } finally { _ui.update { it.copy(busy = null) } }
+        }
+    }
+}
