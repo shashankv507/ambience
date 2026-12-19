@@ -1,0 +1,70 @@
+---
+updated: 2026-12-19
+active_plan: plan_001
+---
+# Architecture
+
+## Overview
+Two deliverables share one DSP design:
+1. **`src/ambience_dsp/` (Python reference).** Measurement, analysis, fitting and the EQ chain. It defines correct results, provides command-line tools for real-world validation, and acts as the test oracle for the C++ core.
+2. **`android/` (Android app, from M1).** A Kotlin/Compose UI, a C++ DSP core called through JNI (a port of the reference), and an `EqEngine` interface that applies the combined curve system-wide.
+
+### The audio chain (ADR_001)
+```
+source → [headroom gain] → [room correction × strength] → [sound style (user EQ)]
+       → [speaker protection high-pass] → [limiter] → output
+```
+- The layers are combined into one target magnitude curve (in dB) on a dense log-frequency grid.
+- Correction strength scales each correction filter's gain in dB (so 0.5 means half the correction).
+- After combining, a **boost cap** limits the total at each frequency, and headroom = −max(total boost).
+
+### Measurement pipeline
+```
+sweep generation → playback (any route, incl. Bluetooth) + recording → resample to the sweep rate
+  → deconvolution (inverse filter) → IR + delay (peak) → remove distortion products → window
+  → frequency response → mic calibration → per-position responses → power average
+  → smoothing → analysis (modes, dips, RT60, Schroeder freq) → fit against target → filters
+```
+
+## Tech Stack
+- **Reference:** Python 3.13, numpy, scipy (signal, optimize, io.wavfile), pytest. Managed with `uv`.
+- **App (M1+):** Kotlin, Jetpack Compose, minimum Android 10 (API 29), C++17 DSP core (NDK, JNI), Oboe, Room DB, Gradle.
+
+## Structure
+Package layout, domain model and the full list of extension points: see `plans/plan_001.md` (sections "Domain model", "Extension points", "Python package layout", "Android layout").
+
+| Package | Responsibility | Extension point |
+|--------|---------------|-------|
+| `core` | Frequency grid, response/IR types, registry, versioned JSON | `Registry[T]` |
+| `filters` | FilterSpec/FilterSet, RBJ + Butterworth designs, exact responses | `FilterType` |
+| `measurement` | Excitations (ESS), deconvolution, conditioning, quality | `Excitation` |
+| `response` | IR→response, windows, smoothing, averaging, mic calibration | `Smoother`, `Averager`, `CalibrationProvider` |
+| `analysis` | Modes, dips, decay/RT60, Schroeder frequency, spread → Findings | `AnalysisPass` |
+| `targets` | Target curves + normalization | `TargetCurve` |
+| `fitting` | Constrained PEQ fitting, metrics | `Fitter` |
+| `chain` | Layers, combining, boost cap, headroom, renderers | `Layer`, `Renderer` |
+| `session` | Measurement session → RoomProfile pipeline | — |
+| `io` | WAV, calibration files, filter formats | `FilterFormat` |
+| `sim` | Synthetic speaker + room for tests | — |
+| `android/` | App (M1+), Gradle modules mirroring the packages | `EqEngine` |
+
+## Key Decisions
+| Decision | Rationale | ADR |
+|----------|-----------|-----|
+| EQ as separate layers, correction is an optional overlay with strength | Keeps taste and the room fix separate and makes correction easy to undo | ADR_001 |
+| v1 applies EQ through DynamicsProcessing (band-sampled curve) behind an `EqEngine` interface | The only system-wide route without root or capture | ADR_002 |
+| Python reference first, C++ core for Android, tested against Python | Validate the algorithms quickly; one source of truth | ADR_003 |
+| ESS as the main measurement method | Robust to delay, separates distortion | ADR_004 |
+
+## Constraints
+- Never boost dips; total boost capped (default +3 dB); headroom applied automatically; limiter always on.
+- Correction range by default 20–300 Hz (up to the Schroeder frequency).
+- Measurement must not depend on output delay or route.
+
+## Current State
+- 2026-12-19: **M0 tasks 0.1–0.11 done.** `ambience_dsp` complete, with every extension point implemented and registered. 82 tests pass (`uv run pytest`), including an end-to-end loop: measure → profile → corrected playback → verification sweep.
+  - Verified on the simulated room: Bluetooth delay recovered exactly; RT60 within 3%; modes found within ±4%; peak RMS above target cut by about 95%; worst residual peak about 0.4 dB; DynamicsProcessing band render RMS error < 0.5 dB at 128 bands.
+  - CLI tools: `scripts/make_sweep.py`, `analyze.py`, `simulate.py`, `export_golden.py` (golden vectors in `golden/`).
+- **Pending:** 0.12 real-world check on the Thump vs REW (needs the user; see `docs/measurement-cli.md`).
+- **Blocked for M1:** Android Studio / SDK / JDK 17 not installed on this machine.
+- Open technical question for M1: does AOSP DynamicsProcessing apply band gains as steps or interpolate between bands? The renderer assumes steps; check on a device and adjust `BandEqConfig.reconstruct_db` if needed.

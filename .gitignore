@@ -1,0 +1,27 @@
+.env
+*.env
+.env.local
+node_modules/
+__pycache__/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+.next/
+out/
+.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.swp
+.pytest_cache/
+# Android
+.gradle/
+local.properties
+*.apk
+*.aab
+.cxx/
+captures/
