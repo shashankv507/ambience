@@ -1,9 +1,12 @@
 package dev.ambience.data
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,8 +16,11 @@ import kotlinx.coroutines.flow.asStateFlow
 data class OutputDevice(val key: String, val name: String, val kind: String)
 
 /**
- * Tracks the output that is most likely in use (Bluetooth > USB/wired > built-in
- * speaker), so each device (e.g. "TD-17 via Bluetooth") keeps its own setup.
+ * Tracks the output media is routed to, so each device (e.g. "TD-17 via Bluetooth")
+ * keeps its own setup. Android 13+ reports the real media route; older versions fall
+ * back to ranking connected outputs (Bluetooth > USB > wired > HDMI > speaker).
+ * Re-evaluated when devices come and go and when playback starts or stops (routing
+ * can change without any device being added or removed).
  */
 class OutputDeviceMonitor(context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -22,19 +28,38 @@ class OutputDeviceMonitor(context: Context) {
     val current: StateFlow<OutputDevice> = _current.asStateFlow()
 
     private val callback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { _current.value = pick() }
-        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) { _current.value = pick() }
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = refresh()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = refresh()
+    }
+
+    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) { refresh() }
     }
 
     init {
-        audio.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
+        val handler = Handler(Looper.getMainLooper())
+        audio.registerAudioDeviceCallback(callback, handler)
+        audio.registerAudioPlaybackCallback(playbackCallback, handler)
     }
 
-    fun close() = audio.unregisterAudioDeviceCallback(callback)
+    fun refresh() { _current.value = pick() }
+
+    fun close() {
+        audio.unregisterAudioDeviceCallback(callback)
+        audio.unregisterAudioPlaybackCallback(playbackCallback)
+    }
+
+    private fun mediaRoute(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < 33) return null
+        val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        return audio.getAudioDevicesForAttributes(media)
+            .mapNotNull { attr -> audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == attr.type && it.address == attr.address } }
+            .maxByOrNull { rank(it.type) }
+    }
 
     private fun pick(): OutputDevice {
-        val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        val best = outputs.maxByOrNull { rank(it.type) }?.takeIf { rank(it.type) > 0 }
+        val best = mediaRoute()?.takeIf { rank(it.type) > 0 }
+            ?: audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).maxByOrNull { rank(it.type) }?.takeIf { rank(it.type) > 0 }
             ?: return OutputDevice("builtin_speaker", "Phone speaker", "speaker")
         val kind = kindOf(best.type)
         val name = best.productName?.toString()?.takeIf { it.isNotBlank() && it != android.os.Build.MODEL } ?: label(kind)
@@ -49,7 +74,7 @@ class OutputDeviceMonitor(context: Context) {
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_LINE_ANALOG,
             AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE -> 3
             AudioDeviceInfo.TYPE_HDMI -> 2
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 1
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> 1
             else -> 0
         }
 

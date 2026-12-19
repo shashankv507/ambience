@@ -61,7 +61,8 @@ fun CurveGraph(
                 drawLine(grid, Offset(x(f), 0f), Offset(x(f), size.height))
                 if (f < 20000.0) {
                     val t = if (f >= 1000) "${(f / 1000).toInt()}k" else f.toInt().toString()
-                    drawText(measurer, t, Offset(x(f) + 3f, size.height - 14f), style)
+                    val layout = measurer.measure(t, style)
+                    drawText(layout, topLeft = Offset(x(f) + 3f, size.height - layout.size.height - 2f))
                 }
             }
             var db = (yMin / 6).toInt() * 6.0

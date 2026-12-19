@@ -68,7 +68,13 @@ Package layout, domain model and the full list of extension points: see `plans/p
   - CLI tools: `scripts/make_sweep.py`, `analyze.py`, `simulate.py`, `export_golden.py` (golden vectors in `golden/`).
 - **Pending:** 0.12 real-world check on the Thump vs REW (needs the user; see `docs/measurement-cli.md`).
 - 2026-12-19: **Toolchain installed**: JDK 17 (Temurin, system), Android SDK (platforms 36/37.0/37.1, build-tools 36.0/36.1, NDK r29, CMake 3.31.6, platform-tools), Android Studio. `JAVA_HOME`/`ANDROID_HOME` set at user level.
-- 2026-12-19: **M1 code complete, builds** (`android/`, AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0, Compose BOM 2026.12.00, compileSdk 37.1, targetSdk 36, minSdk 29). 16 Kotlin tests pass, including golden parity with Python. **Not yet run on a device.**
+- 2026-12-19: **M1 code complete, builds** (`android/`, AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0, Compose BOM 2026.12.00, compileSdk 37.1, targetSdk 36, minSdk 29). 16 Kotlin tests pass, including golden parity with Python.
   - Modules: `:dsp` (pure JVM), `:engine` (DynamicsProcessingEngine, 128 fixed bands, limiter always on), `:data` (JSON file store, setups per output device, OutputDeviceMonitor), `:app` (AppGraph pipeline, EqService foreground service, Compose UI: Home / Styles / Rooms / Diagnostics).
+  - 2026-12-19 **On-device check, Samsung S25 Ultra (SM-S938B, Android 17 / API 37, One UI 9):**
+    - The global (session 0) DynamicsProcessing attaches, is enabled, and has control at priority Int.MAX_VALUE.
+    - AudioFlinger moves it onto the active output thread: with playback to Bluetooth A2DP (TD-17 AUDIO), the effect sits on the A2DP mixer thread together with the track.
+    - Samsung's own "MySpace Library" effect runs on the player's own session; it doesn't conflict with ours.
+    - Output detection now follows the real media route (`getAudioDevicesForAttributes`, API 33+) and updates when playback changes. Ranking connected devices had wrongly shown "Phone speaker" while A2DP was connected.
+    - Still to confirm: a listening A/B by the user.
   - Deviations from PLAN_001 M1: JSON file store instead of Room DB (simpler, same format as the Python tools); session broadcast receiver registered dynamically in the service (Android 8+ doesn't deliver these implicit broadcasts to manifest receivers); no Hilt (manual AppGraph); quick settings tile deferred to M3.
 - Open technical question for M1: does AOSP DynamicsProcessing apply band gains as steps or interpolate between bands? The renderer assumes steps; check on a device and adjust `BandEqConfig.reconstruct_db` if needed.

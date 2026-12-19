@@ -34,3 +34,4 @@ Append entries; do not edit or remove past entries.
 - Compose BOM 2026.12 requires compileSdk **37.1** (AGP 9 DSL `release(37) { minorApiLevel = 1 }`).
 - ADR_005: control-path DSP in Kotlin (golden parity with Python at 1e-6 dB, renderer band edges identical on the first run).
 - Next: on-device test (which phone/OEM matters for global DynamicsProcessing support), then M2 measurement.
+- On-device (S25 Ultra, Android 17): global DP works and moves onto the A2DP thread. Lesson: check the media route, not just which devices are connected. Never play test audio without asking: the phone was connected to TD-17 → Thump.
