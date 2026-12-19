@@ -25,3 +25,6 @@ local.properties
 *.aab
 .cxx/
 captures/
+
+# Kotlin
+.kotlin/

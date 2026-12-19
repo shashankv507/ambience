@@ -103,7 +103,7 @@ Command-line tools in `scripts/`: `make_sweep.py`, `analyze.py` (recordings → 
 | 0.11 | Command-line tools + golden-vector export | Simulated WAV works end to end |
 | 0.12 | **Real-world check with the user:** Thump in the drum room, compare with REW | Within ±1 dB of REW |
 
-### M1 — Android platform and EQ engine
+### M1 — Android platform and EQ engine ← CODE COMPLETE 2026-12-19, awaiting on-device test
 **Requires:** Android Studio / SDK / JDK 17.
 1. Gradle multi-module setup (above), version catalog, CI-ready lint and unit tests.
 2. `:core-dsp` C++ port of filters, grid, chain, render + JNI + golden tests.

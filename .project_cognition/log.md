@@ -27,3 +27,10 @@ Append entries; do not edit or remove past entries.
   - "RMS improvement" is the wrong success metric, since dips are left alone on purpose. Success is now measured with *peak RMS* (error above target only).
 - The ±/→/‼ characters broke Windows cp1252 consoles. User-facing text is now ASCII.
 - Next: user runs the real-world check (docs/measurement-cli.md). M1 needs the Android SDK installed.
+
+## 2026-12-19 — Toolchain + M1 Android app
+- User approved installing the toolchain and accepting the Android SDK license. Decisions: name "Ambience"; sideload builds first; license deferred (the repo is public with no license, so no GPL code is copied in); repo at github.com/shashankv507/ambience.
+- Install gotchas: the winget JDK waited on a UAC prompt; `sdkmanager` is deprecated (new `android sdk` CLI) and package paths now use `/`; calling the `.bat` from bash splits on `;`. I deleted a portable JDK while sdkmanager was still running on it, which killed that install, so it was rerun.
+- Compose BOM 2026.12 requires compileSdk **37.1** (AGP 9 DSL `release(37) { minorApiLevel = 1 }`).
+- ADR_005: control-path DSP in Kotlin (golden parity with Python at 1e-6 dB, renderer band edges identical on the first run).
+- Next: on-device test (which phone/OEM matters for global DynamicsProcessing support), then M2 measurement.

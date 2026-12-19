@@ -55,6 +55,7 @@ Package layout, domain model and the full list of extension points: see `plans/p
 | v1 applies EQ through DynamicsProcessing (band-sampled curve) behind an `EqEngine` interface | The only system-wide route without root or capture | ADR_002 |
 | Python reference first, C++ core for Android, tested against Python | Validate the algorithms quickly; one source of truth | ADR_003 |
 | ESS as the main measurement method | Robust to delay, separates distortion | ADR_004 |
+| Control-path DSP in Kotlin (JVM, golden-tested); C++ only for real-time paths | Faster iteration; microsecond-scale maths doesn't need native code | ADR_005 |
 
 ## Constraints
 - Never boost dips; total boost capped (default +3 dB); headroom applied automatically; limiter always on.
@@ -66,5 +67,8 @@ Package layout, domain model and the full list of extension points: see `plans/p
   - Verified on the simulated room: Bluetooth delay recovered exactly; RT60 within 3%; modes found within ±4%; peak RMS above target cut by about 95%; worst residual peak about 0.4 dB; DynamicsProcessing band render RMS error < 0.5 dB at 128 bands.
   - CLI tools: `scripts/make_sweep.py`, `analyze.py`, `simulate.py`, `export_golden.py` (golden vectors in `golden/`).
 - **Pending:** 0.12 real-world check on the Thump vs REW (needs the user; see `docs/measurement-cli.md`).
-- **Blocked for M1:** Android Studio / SDK / JDK 17 not installed on this machine.
+- 2026-12-19: **Toolchain installed**: JDK 17 (Temurin, system), Android SDK (platforms 36/37.0/37.1, build-tools 36.0/36.1, NDK r29, CMake 3.31.6, platform-tools), Android Studio. `JAVA_HOME`/`ANDROID_HOME` set at user level.
+- 2026-12-19: **M1 code complete, builds** (`android/`, AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0, Compose BOM 2026.12.00, compileSdk 37.1, targetSdk 36, minSdk 29). 16 Kotlin tests pass, including golden parity with Python. **Not yet run on a device.**
+  - Modules: `:dsp` (pure JVM), `:engine` (DynamicsProcessingEngine, 128 fixed bands, limiter always on), `:data` (JSON file store, setups per output device, OutputDeviceMonitor), `:app` (AppGraph pipeline, EqService foreground service, Compose UI: Home / Styles / Rooms / Diagnostics).
+  - Deviations from PLAN_001 M1: JSON file store instead of Room DB (simpler, same format as the Python tools); session broadcast receiver registered dynamically in the service (Android 8+ doesn't deliver these implicit broadcasts to manifest receivers); no Hilt (manual AppGraph); quick settings tile deferred to M3.
 - Open technical question for M1: does AOSP DynamicsProcessing apply band gains as steps or interpolate between bands? The renderer assumes steps; check on a device and adjust `BandEqConfig.reconstruct_db` if needed.
