@@ -44,6 +44,11 @@ data class AppState(
     val setups: Map<String, DeviceSetup> = emptyMap(),
     val safety: SafetyConfig = SafetyConfig(),
     @SerialName("band_count") val bandCount: Int = 128,
+    /**
+     * DynamicsProcessing frame duration (ms): longer = finer bass resolution, more latency. 80 ms measured on
+     * the S25 Ultra: bass cuts land where set (10 ms smeared a 45–90 Hz cut out to ~170 Hz), +~85 ms delay (ADR_008).
+     */
+    @SerialName("engine_frame_ms") val engineFrameMs: Double = 80.0,
 ) {
     fun setupFor(deviceKey: String): DeviceSetup = setups[deviceKey] ?: DeviceSetup()
 }

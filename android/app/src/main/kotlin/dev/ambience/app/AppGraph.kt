@@ -49,7 +49,9 @@ class AppGraph(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val repository = AmbienceRepository(File(context.filesDir, "ambience"))
     val devices = OutputDeviceMonitor(context)
-    val engine: EqEngine = DynamicsProcessingEngine(bandCount = repository.state.value.bandCount)
+    val engine: EqEngine = DynamicsProcessingEngine(
+        bandCount = repository.state.value.bandCount, frameDurationMs = repository.state.value.engineFrameMs,
+    )
     val measurementIo: MeasurementIo = AndroidMeasurementIo(context)
 
     private val previewStyle = MutableStateFlow<SoundStyle?>(null)

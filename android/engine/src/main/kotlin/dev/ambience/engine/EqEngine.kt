@@ -20,6 +20,9 @@ interface EqEngine {
 
     fun detachSession(sessionId: Int)
 
+    /** Processing frame length, where the engine has one (frequency resolution vs latency). */
+    fun setFrameDuration(ms: Double) {}
+
     fun release()
 }
 
@@ -38,6 +41,8 @@ data class EngineStatus(
     val bandCount: Int = 0,
     val inputGainDb: Double = 0.0,
     val renderRmsErrorDb: Double = 0.0,
+    /** Frame duration the effect actually uses (ms), as reported back by it. */
+    val frameMs: Double = 0.0,
 ) {
     val attachedCount: Int get() = sessions.count { it.attached } + if (global?.attached == true) 1 else 0
 }

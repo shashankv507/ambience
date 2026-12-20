@@ -53,3 +53,9 @@ Append entries; do not edit or remove past entries.
 - Lesson: assumptions outlive their scope. "Drift is negligible <300 Hz", the 500 ms window and trusting the phone mic were all valid until the tone layer (ADR_006) widened the band. Write each assumption's frequency range next to it.
 - The SNR fix exposed a second bug: the fixed 4 s window ended before a 5 s sweep reached about 5 kHz, so the 8 and 16 kHz bands read 0 dB SNR. With the 2 s level-check sweep, every band was diluted by about 13 dB. This is probably part of the Go 3 hall flip-flop.
 - The first engine-check design failed its own test: the models differed by only 0.33 dB RMS over 40 Hz–12 kHz because most of that range is 0 dB under both. Judging only where the models differ gives a 0.9 dB margin.
+
+## 2026-12-20 — Engine check on the device: the bass resolution finding
+- The user connected the phone (TD-17 → Thump) and allowed experiments. 7 engine-check runs.
+- Key finding: at Android's default 10 ms frame, DynamicsProcessing's frequency resolution smears bass cuts upward (a −9 dB block at 45–90 Hz reached −12 dB at 103 Hz and −4 dB at 150 Hz). This is probably why boom correction felt weak. `setPreferredFrameDuration(80)` fixes it at a cost of about 85 ms of extra delay. Default changed to 80 ms (ADR_008 results).
+- The measurement chain itself repeats to only 1–2 dB per band. The mic is VOICE_RECOGNITION on the bottom mic (no UNPROCESSED on the S25). The first sweep after attach has longer Bluetooth delay (+250 ms) and larger deviations. Needs a warm-up sweep and averaging (item 2.3).
+- Automation lessons: `uiautomator dump` fails while a progress spinner animates, and Compose layout shifts after results arrive, so fixed-coordinate taps are fragile. Group results by what was recorded (`frame_ms` in result.txt), not by what the script intended.

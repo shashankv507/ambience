@@ -20,6 +20,8 @@ import kotlin.math.exp
  */
 class DynamicsProcessingEngine(
     private val bandCount: Int = 128,
+    /** Requested processing frame; longer frames give the FFT finer frequency resolution (ADR_008). */
+    frameDurationMs: Double = DEFAULT_FRAME_MS,
     private val channelCount: Int = 2,
     private val priority: Int = Int.MAX_VALUE,
 ) : EqEngine {
@@ -30,6 +32,7 @@ class DynamicsProcessingEngine(
     private var global: Attached? = null
     private val sessions = linkedMapOf<Int, Attached>()
     private var current: BandEqConfig? = null
+    private var frameMs: Double = frameDurationMs
     private val _status = MutableStateFlow(EngineStatus(NAME))
     override val status: StateFlow<EngineStatus> = _status.asStateFlow()
 
@@ -48,6 +51,19 @@ class DynamicsProcessingEngine(
     override fun attachSession(sessionId: Int, packageName: String?) = synchronized(lock) {
         if (sessionId == GLOBAL_SESSION || sessionId in sessions) return@synchronized
         create(sessionId, packageName)?.let { sessions[sessionId] = it }
+        publish()
+    }
+
+    /** Re-create every attached effect with a new frame duration, keeping the current config. */
+    override fun setFrameDuration(ms: Double) = synchronized(lock) {
+        if (ms == frameMs) return@synchronized
+        frameMs = ms
+        val hadGlobal = global != null
+        val sessionIds = sessions.mapValues { it.value.state.packageName }
+        global?.effect?.release(); global = null
+        sessions.values.forEach { it.effect.release() }; sessions.clear()
+        if (hadGlobal) global = create(GLOBAL_SESSION, null)
+        sessionIds.forEach { (id, pkg) -> create(id, pkg)?.let { sessions[id] = it } }
         publish()
     }
 
@@ -71,7 +87,7 @@ class DynamicsProcessingEngine(
             false, 0,        // no multiband compressor
             false, 0,        // no post-EQ
             true,            // limiter: always on
-        ).build()
+        ).setPreferredFrameDuration(frameMs.toFloat()).build()
         val dp = DynamicsProcessing(priority, sessionId, cfg)
         val attached = Attached(dp, SessionState(sessionId, pkg, attached = true, hasControl = dp.hasControl()))
         dp.setControlStatusListener { _, control ->
@@ -118,11 +134,13 @@ class DynamicsProcessingEngine(
         _status.value = EngineStatus(
             NAME, g, sessions.values.map { it.state }, bandCount,
             cfg?.inputGainDb ?: 0.0, cfg?.rmsErrorDb ?: 0.0,
+            frameMs = (global ?: sessions.values.firstOrNull())?.effect?.config?.preferredFrameDuration?.toDouble() ?: frameMs,
         )
     }
 
     companion object {
         const val NAME = "DynamicsProcessing"
+        const val DEFAULT_FRAME_MS = 10.0
         const val GLOBAL_SESSION = 0
         private const val TAG = "AmbienceEngine"
 

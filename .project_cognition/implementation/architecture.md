@@ -89,5 +89,5 @@ Package layout, domain model and the full list of extension points: see `plans/p
 - 2026-12-20: **Review fixes, "Now" tier.**
   - Band SNR is now measured while the sweep is in each octave (`swept_band_snr_db`). The old fixed 4 s window understated every band by about 8–13 dB, and above about 5 kHz it saw silence (it read 0 dB), which hurt the level check (2 s sweep).
   - The tone band is capped at 5 kHz without a mic calibration.
-  - Engine check (ADR_008) built: Diagnostics → Engine check. It still needs a run on the device.
+  - Engine check (ADR_008) run on the S25 Ultra → TD-17 → Thump. At Android's default 10 ms frame, DynamicsProcessing smeared bass cuts up to about 170 Hz (a 50 Hz cut acted at 70–150 Hz). An 80 ms frame places them correctly and adds about 85 ms of delay. The default `engine_frame_ms` is now 80.
   - 109 Python and 46 Kotlin tests pass.

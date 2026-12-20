@@ -47,6 +47,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onResult(message)
     }
 
+    /** Engine frame duration experiment (ADR_008): persisted, effects re-created. */
+    fun setEngineFrameMs(ms: Double) {
+        repository.updateState { it.copy(engineFrameMs = ms) }
+        graph.engine.setFrameDuration(ms)
+        graph.engine.apply(graph.applied.value)
+    }
+
     fun reattach() {
         graph.engine.release()
         if (repository.state.value.enabled) {

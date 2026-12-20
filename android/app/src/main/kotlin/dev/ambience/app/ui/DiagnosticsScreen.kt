@@ -1,6 +1,9 @@
 package dev.ambience.app.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -38,6 +41,14 @@ fun DiagnosticsScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
             Line("Output", active.device.name)
             Line("Bands", "${b.cutoffsHz.size} (render error ${"%.2f".format(b.rmsErrorDb)} dB RMS, max ${"%.1f".format(b.maxErrorDb)} dB)")
             Line("Input gain (headroom)", fmtDb(b.inputGainDb))
+            Line("Engine frame", "${"%.1f".format(status.frameMs)} ms")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(10.0, 20.0, 40.0, 80.0).forEach { ms ->
+                    FilterChip(active.state.engineFrameMs == ms, { vm.setEngineFrameMs(ms) }, label = { Text("${ms.toInt()} ms") })
+                }
+            }
+            Text("Longer frames place bass corrections more precisely but add delay (80 ms: about +85 ms, fine for music; " +
+                "video lip-sync may shift slightly). 10 ms is Android's default.", style = MaterialTheme.typography.bodySmall)
             Line("Limiter", "${fmtDb(b.limiter.thresholdDbfs)}FS, ${b.limiter.attackMs} / ${b.limiter.releaseMs} ms (always on)")
             Line("Layers", active.chain.layers.joinToString { "${it.name} ${(it.strength * 100).toInt()}%" + if (!it.enabled) " (off)" else "" })
         }

@@ -60,8 +60,9 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
                 val c = sweep("Sweep 3 of 3 (EQ off)", BandEqConfig.bypass(limiter))
                 _ui.update { it.copy(busy = "Analysing…") }
                 val (result, rep) = withContext(Dispatchers.Default) { analyze(a, b, c, test) }
-                val dir = save(listOf(a, b, c), result, rep)
-                Log.i("Ambience", "engine check: ${result.verdict} rms=${result.rmsDb} fit=${result.fitRmsDb} repeat=$rep")
+                val dir = save(listOf(a, b, c), result, rep, graph.engine.status.value.frameMs)
+                val frame = graph.engine.status.value.frameMs
+                Log.i("Ambience", "engine check: frame=${frame}ms ${result.verdict} rms=${result.rmsDb} fit=${result.fitRmsDb} repeat=$rep")
                 _ui.value = EngineCheckUi(result = result, repeatabilityDb = rep, savedTo = dir)
             } catch (e: Exception) {
                 _ui.value = EngineCheckUi(error = e.message ?: e.javaClass.simpleName)
@@ -104,7 +105,7 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun save(recs: List<Recording>, r: EngineCheckResult, rep: Double): String? = withContext(Dispatchers.IO) {
+    private suspend fun save(recs: List<Recording>, r: EngineCheckResult, rep: Double, frameMs: Double): String? = withContext(Dispatchers.IO) {
         runCatching {
             val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
             val dir = File(getApplication<Application>().filesDir, "measurements/engine-check-$stamp").apply { mkdirs() }
@@ -112,7 +113,7 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
                 File(dir, "$name.wav").writeBytes(Wav.writeFloat(FloatArray(rec.samples.size) { rec.samples[it].toFloat() }, rec.fs))
             }
             File(dir, "result.txt").writeText(
-                "verdict=${r.verdict}\nrms_db=${r.rmsDb}\nfit_rms_db=${r.fitRmsDb}\noffset_db=${r.offsetDb}\nrepeatability_db=$rep\n",
+                "frame_ms=$frameMs\nverdict=${r.verdict}\nrms_db=${r.rmsDb}\nfit_rms_db=${r.fitRmsDb}\noffset_db=${r.offsetDb}\nrepeatability_db=$rep\n",
             )
             dir.path
         }.getOrNull()
