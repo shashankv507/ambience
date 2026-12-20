@@ -15,6 +15,7 @@ import dev.ambience.acoustics.session.Measurement
 import dev.ambience.acoustics.session.MeasurementSession
 import dev.ambience.acoustics.session.RoomProfile
 import dev.ambience.acoustics.session.SessionConfig
+import dev.ambience.acoustics.session.RegionVerifier
 import dev.ambience.acoustics.session.Verification
 import dev.ambience.app.EqService
 import dev.ambience.app.graph
@@ -96,7 +97,7 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
                     val tf = t.measured.freqs
                     ToneResult(Curve(tf, t.measured.db), Curve(tf, t.targetDb), Curve(tf, t.predicted.db), t.filters, t.metrics,
                         t.constraints.fMin, t.constraints.fMax)
-                }))
+                }, regionMedians(f, p.measuredUncertaintyDb)))
         }
     }
 
@@ -136,11 +137,23 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
             }
             val f = p.measured.freqs
             val smoothed = dev.ambience.acoustics.response.RoomEqSmoothing().apply(after.interpolate(f))
+            // Per region, against the main position's own uncorrected measurement (same spot, so only the correction differs).
+            val main = session.measurements.firstOrNull()
+            val regions = RegionVerifier.verify(p, after, m.regionalUncertaintyDb(), includeTone = tone != null,
+                before = main?.response, beforeUncertaintyDb = main?.regionalUncertaintyDb())
+                .map { RegionCheck(it.name, it.rmsBeforeDb, it.rmsAfterDb, it.uncertaintyDb, it.peaksOnly, it.verdict) }
             VerifyResult(Curve(f, p.measured.db), Curve(f, smoothed.db), Curve(f, p.predicted.db),
-                result.peakRmsBeforeDb, result.peakRmsAfterDb, result.predictionErrorRmsDb, result.improved, toneCheck)
+                result.peakRmsBeforeDb, result.peakRmsAfterDb, result.predictionErrorRmsDb, result.improved, toneCheck, regions)
         }
         _ui.update { it.copy(verify = v) }
     }
+
+    private fun regionMedians(f: DoubleArray, u: DoubleArray?): List<Pair<String, Double>> = u?.let {
+        Regions.DEFAULT.mapNotNull { r ->
+            val v = f.indices.filter { i -> f[i] >= r.fLo && f[i] < r.fHi }.map { i -> u[i] }.sorted()
+            if (v.isEmpty()) null else r.name to v[v.size / 2]
+        }
+    } ?: emptyList()
 
     fun dismissError() = _ui.update { it.copy(error = null) }
 

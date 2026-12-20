@@ -106,7 +106,8 @@ def align_over(target_db: np.ndarray, measured: FrequencyResponse, c: FitConstra
 
 def fit_tone(average: FrequencyResponse, target_db: np.ndarray, modal_correction: FilterSet,
              modal: FitConstraints, s: TonalSettings = TonalSettings(),
-             fitter: PeqFitter | None = None, calibrated: bool = False) -> ToneCorrection | None:
+             fitter: PeqFitter | None = None, calibrated: bool = False,
+             uncertainty_db: np.ndarray | None = None) -> ToneCorrection | None:
     """Fit the tone layer. ``target_db`` is the (unaligned) target on ``average.freqs``;
     ``calibrated`` says whether a mic calibration was applied (widens the band, see :func:`tonal_constraints`)."""
     c = tonal_constraints(modal, s, calibrated)
@@ -116,7 +117,7 @@ def fit_tone(average: FrequencyResponse, target_db: np.ndarray, modal_correction
     with_modal = smoothed.magnitude_db + (modal_correction.response_db(smoothed.freqs, c.fs) if len(modal_correction) else 0.0)
     measured = smoothed.with_magnitude(with_modal, stage="tone_input")
     aligned = align_over(np.asarray(target_db, float), measured, c)
-    result = (fitter or PeqFitter()).fit(measured, aligned, c)
+    result = (fitter or PeqFitter()).fit(measured, aligned, c, uncertainty_db)
     filters = replace(result.filters, name=TONE_SET_NAME)
     predicted = measured.with_magnitude(measured.magnitude_db + result.correction_db, stage="tone_predicted")
     return ToneCorrection(filters, c, measured, aligned, predicted, dict(result.metrics))

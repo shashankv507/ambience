@@ -19,6 +19,8 @@ data class QualityThresholds(
     val maxClipFraction: Double = 1e-4,
     val minLevelDbfs: Double = -50.0,
     val maxRepeatRmsDb: Double = 1.5,
+    /** Half the fitter's 1 dB tolerance: with the 2σ gate (ADR_011) every correction it would make can pass. */
+    val maxRegionUncertaintyDb: Double = 0.5,
 )
 
 /** Per-region quality (PLAN_002): median single-sweep SNR, uncertainty and repeat spread at the region's resolution. */
@@ -147,6 +149,26 @@ object Quality {
             issues += "Repeated sweeps disagree (${"%.1f".format(repeatRmsDb)} dB). Keep the phone still and the room quiet."
         }
         return issues
+    }
+
+    private val REGION_LABELS = mapOf("bass" to "Bass", "low_mid" to "Low mids", "mid" to "Mids", "treble" to "Treble")
+    /** Treble is not corrected without a calibrated mic. */
+    val CORRECTED_REGIONS = setOf("bass", "low_mid", "mid")
+    /** Below this SNR the uncertainty is noise-driven; above it the chain or position changed. */
+    const val NOISY_SNR_DB = 30.0
+
+    /** Corrected regions whose uncertainty exceeds the threshold, with the likely cause (Python `region_issues`). */
+    fun regionIssues(regions: List<RegionQuality>, thresholds: QualityThresholds): List<String> = regions.mapNotNull { r ->
+        if (r.name !in CORRECTED_REGIONS || r.uncertaintyDb <= thresholds.maxRegionUncertaintyDb) return@mapNotNull null
+        val label = REGION_LABELS[r.name] ?: r.name
+        val u = "%.1f".format(r.uncertaintyDb)
+        if (r.repeatDb == null || r.snrDb < NOISY_SNR_DB) {
+            "$label measurement is uncertain (±$u dB): the test sound is only ${"%.0f".format(r.snrDb)} dB above " +
+                "the room noise there. Raise the volume or make the room quieter."
+        } else {
+            "$label measurement is uncertain (±$u dB): the repeated sweeps disagree. " +
+                "Keep the phone still and the room quiet, then measure again."
+        }
     }
 
     private fun fmtG(v: Double) = if (v == Math.floor(v)) v.toLong().toString() else v.toString()

@@ -42,6 +42,10 @@ class RoomProfile(
     val calibrationId: String?,
     /** Broad correction above the room-mode region (ADR_006); null when there is no tone band. */
     val tone: ToneCorrection? = null,
+    /** 1-σ of the room average at each region's resolution (ADR_011); null without noise models. */
+    val measuredUncertaintyDb: DoubleArray? = null,
+    /** Its measurement-noise part, for before/after comparisons at the same positions. */
+    val measuredNoiseUncertaintyDb: DoubleArray? = null,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         val j = Documents.json
@@ -67,6 +71,8 @@ class RoomProfile(
                 put("predicted", t.predicted.toJson()); put("metrics", toJsonValue(t.metrics))
             }
         } ?: JsonNull)
+        put("measured_uncertainty_db", measuredUncertaintyDb?.let { toJsonValue(it) } ?: JsonNull)
+        put("measured_noise_uncertainty_db", measuredNoiseUncertaintyDb?.let { toJsonValue(it) } ?: JsonNull)
     }
 
     /** Versioned envelope (`kind = room_profile`), importable by the app and the Python tools. */

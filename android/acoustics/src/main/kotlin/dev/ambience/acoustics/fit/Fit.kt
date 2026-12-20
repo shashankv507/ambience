@@ -43,7 +43,8 @@ class FitResult(val filters: FilterSet, val correctionDb: DoubleArray, val predi
 /** Computes a correction for [measured] towards [targetDb] (extension point; Python `Fitter`). */
 interface Fitter {
     val name: String
-    fun fit(measured: FrequencyResponse, targetDb: DoubleArray, c: FitConstraints): FitResult
+    /** [uncertaintyDb]: 1-σ of [measured] per frequency (ADR_011); null fits as if exact. */
+    fun fit(measured: FrequencyResponse, targetDb: DoubleArray, c: FitConstraints, uncertaintyDb: DoubleArray? = null): FitResult
 }
 
 /** Error metrics (Python `fitting.metrics`). */

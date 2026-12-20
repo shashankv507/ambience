@@ -42,6 +42,10 @@ internal fun ResultStep(vm: MeasureViewModel, ui: MeasureUi, onClose: () -> Unit
                 Series("Corrected", r.predicted.freqs, r.predicted.db, Palette.predicted, width = 2.2f)),
             Modifier.padding(top = 8.dp), yMin = autoMin(listOf(r.target.db)) + 6, yMax = autoMax(listOf(r.measured.db)),
         )
+        if (r.averageUncertainty.isNotEmpty()) Text(
+            "How sure: " + r.averageUncertainty.joinToString(" · ") { (n, u) -> "${regionLabel(n)} ±${"%.1f".format(u)} dB" } +
+                ". Only features larger than twice this were corrected; more positions narrow it.",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         Text("Filters (${r.filters.filters.size}):", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
         r.filters.filters.forEach { f ->
             Text("${fmtHz(f.fc)}  ${fmtDb(f.gainDb)}  Q ${"%.1f".format(f.q)}", style = MaterialTheme.typography.bodySmall)
@@ -85,6 +89,7 @@ internal fun ResultStep(vm: MeasureViewModel, ui: MeasureUi, onClose: () -> Unit
                 Series("Predicted", v.predicted.freqs, v.predicted.db, Palette.target, dashed = true, width = 1.5f),
                 Series("Measured with correction", v.after.freqs, v.after.db, Palette.predicted, width = 2.2f)),
                 Modifier.padding(top = 8.dp), yMin = autoMin(listOf(v.before.db)), yMax = autoMax(listOf(v.before.db)))
+            v.regions.forEach { Text(regionCheckLine(it), style = MaterialTheme.typography.bodySmall) }
             if (!v.improved) Text("Single-position checks vary; if it sounds better, trust your ears, or measure again with more positions.",
                 style = MaterialTheme.typography.bodySmall)
         }

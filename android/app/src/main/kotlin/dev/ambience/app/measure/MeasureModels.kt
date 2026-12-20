@@ -46,6 +46,8 @@ data class ProfileResult(
     /** Top of the room-mode (boom) region the room correction covers. */
     val upperHz: Double,
     val tone: ToneResult?,
+    /** Median 1-σ of the room average per region (positions' agreement + noise), ADR_011; empty without noise models. */
+    val averageUncertainty: List<Pair<String, Double>> = emptyList(),
 )
 
 /** The broad tone layer above the boom region (ADR_006), on 1/3-octave smoothing. */
@@ -69,6 +71,10 @@ data class ToneCheck(
     val improved: Boolean,
 )
 
+/** One region's before/after deviation from target, with its uncertainty and verdict (ADR_011). */
+data class RegionCheck(val name: String, val beforeDb: Double, val afterDb: Double, val uncertaintyDb: Double,
+                       val peaksOnly: Boolean, val verdict: String)
+
 data class VerifyResult(
     val before: Curve,
     val after: Curve,
@@ -78,6 +84,7 @@ data class VerifyResult(
     val predictionErrorDb: Double,
     val improved: Boolean,
     val tone: ToneCheck?,
+    val regions: List<RegionCheck> = emptyList(),
 )
 
 data class MeasureUi(

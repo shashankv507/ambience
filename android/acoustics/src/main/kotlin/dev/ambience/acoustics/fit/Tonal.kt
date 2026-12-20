@@ -81,13 +81,14 @@ object Tonal {
         s: TonalSettings = TonalSettings(),
         fitter: Fitter = PeqFitter(),
         calibrated: Boolean = false,
+        uncertaintyDb: DoubleArray? = null,
     ): ToneCorrection? {
         val c = constraints(modal, s, calibrated) ?: return null
         val smoothed = FractionalOctave(s.smoothingFraction, Mean.POWER).apply(average)
         val modalDb = if (modalCorrection.filters.isNotEmpty()) modalCorrection.responseDb(smoothed.freqs, c.fs.toDouble()) else null
         val measured = smoothed.withDb(DoubleArray(smoothed.freqs.size) { smoothed.db[it] + (modalDb?.get(it) ?: 0.0) }, "stage" to "tone_input")
         val aligned = alignOver(targetDb, measured, c)
-        val result = fitter.fit(measured, aligned, c)
+        val result = fitter.fit(measured, aligned, c, uncertaintyDb)
         val predicted = measured.withDb(DoubleArray(measured.db.size) { measured.db[it] + result.correctionDb[it] }, "stage" to "tone_predicted")
         return ToneCorrection(result.filters.copy(name = SET_NAME), c, measured, aligned, predicted, result.metrics)
     }

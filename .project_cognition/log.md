@@ -81,3 +81,10 @@ Append entries; do not edit or remove past entries.
 - Answer to the user's question about noise, from the saved device recordings: steady noise predicts 0.01–0.15 dB of variation from 63 Hz to 8 kHz, against 0.7–2.2 dB observed (1.3 of 4.1 dB at 31 Hz). The in-sweep residuals agree, so the variation between playbacks is the chain changing, not noise.
 - Two lessons: (1) a script bug (rebuilding from signal() instead of the sweep body) briefly made the residual look like it explained everything. Simulation with known truth caught it. (2) Kotlin's grid start was 19.999999999999996, not 20 (numpy pins both ends), which shifted a region median. Fixed in `Grid`.
 - Next: P2 (use the uncertainty: weighted averaging and fitting, per-region verification, noise-relative thresholds). A short on-device check of the noise capture and region display is pending, for when the phone is connected.
+
+## 2026-12-21 — PLAN_002 P2: using the uncertainty (ADR_011)
+- Room average: random-effects weights 1/(u² + τ²); equals the plain power average when positions are well measured (goldens unchanged to 1e-6). The fitter gets the average's uncertainty and only keeps filters larger than 2σ. Verification is per region with verdicts. Warnings are per region, naming the cause.
+- Pitfall: τ² estimated from unsmoothed responses was about 3× too large (comb notches at each position) and blocked real corrections. It must be estimated at the resolution the uncertainty refers to.
+- Pitfall: the app verifies at one position. Comparing with the room average would credit position differences to the EQ, so `verify_regions` takes the same-position "before".
+- Side effect: in the e2e coloured-speaker test, small corrections (a +1.8 dB lift at 500 Hz, several ±2 dB room filters) are now skipped as inside the 4-position error bar. The tone-check bar went from 40 % to 30 % improvement.
+- Next: P3 (frequency-dependent window and region-aware analysis). Still pending on the device: install, a noise and accuracy display check, and the first per-region verification on the TD-17/Thump.

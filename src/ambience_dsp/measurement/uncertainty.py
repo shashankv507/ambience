@@ -90,6 +90,19 @@ def uncertainty_db(freqs: np.ndarray, response_db: np.ndarray, floor_db: np.ndar
     return np.sqrt((u1**2 + sys2) / max(n_avg, 1))
 
 
+def regional(freqs: np.ndarray, at_fraction, regions: Sequence[Region] = DEFAULT_REGIONS) -> np.ndarray:
+    """Stitch a per-frequency quantity evaluated at each region's own resolution (``at_fraction(fraction)``)."""
+    out = np.full(freqs.size, np.nan)
+    for r in regions:
+        sel = (freqs >= r.f_lo) & (freqs < r.f_hi)
+        if sel.any():
+            out[sel] = at_fraction(r.fraction)[sel]
+    first, last = regions[0], regions[-1]
+    out[freqs < first.f_lo] = at_fraction(first.fraction)[freqs < first.f_lo]
+    out[freqs >= last.f_hi] = at_fraction(last.fraction)[freqs >= last.f_hi]
+    return out
+
+
 def repeat_std_db(freqs: np.ndarray, sweeps_db: np.ndarray, fraction: float) -> np.ndarray:
     """Std across sweeps of their 1/fraction-octave-smoothed magnitudes, each median-aligned (level is not under test)."""
     m = np.array([_smooth(freqs, s, fraction) for s in sweeps_db])
@@ -110,6 +123,8 @@ def region_quality(freqs: np.ndarray, response_db: np.ndarray, floor_db: np.ndar
         rep = None
         if sweeps_db is not None and len(sweeps_db) > 1:
             rep = float(np.sqrt(np.mean(repeat_std_db(freqs, sweeps_db, r.fraction)[sel] ** 2)))
+        # Medians: a region's edge can reach below the speaker's range (no output, capped σ), which would
+        # dominate an RMS; the fitter uses the per-frequency values, these numbers summarise for people.
         out.append(RegionQuality(r.name, r.f_lo, r.f_hi, r.fraction, float(np.median(snr[sel])),
-                                 float(np.sqrt(np.mean(u[sel] ** 2))), rep))
+                                 float(np.median(u[sel])), rep))
     return tuple(out)

@@ -37,6 +37,8 @@ class RoomProfile:
     room: RoomInfo | None = None
     calibration_id: str | None = None
     tone: ToneCorrection | None = None   # broad correction above the modal region (ADR_006)
+    measured_uncertainty_db: np.ndarray | None = None  # 1-σ of the room average, per region resolution (ADR_011)
+    measured_noise_uncertainty_db: np.ndarray | None = None  # its measurement-noise part (before/after comparisons)
 
     def layer(self, strength: float = 1.0) -> FilterLayer:
         return correction_layer(self.correction, strength)
@@ -53,6 +55,9 @@ class RoomProfile:
             "excitation": dict(self.excitation), "device": dict(self.device),
             "room": self.room.to_dict() if self.room else None, "calibration_id": self.calibration_id,
             "tone": self.tone.to_dict() if self.tone else None,
+            "measured_uncertainty_db": None if self.measured_uncertainty_db is None else jsonable(self.measured_uncertainty_db),
+            "measured_noise_uncertainty_db": None if self.measured_noise_uncertainty_db is None
+            else jsonable(self.measured_noise_uncertainty_db),
         }
 
     @classmethod
@@ -64,4 +69,6 @@ class RoomProfile:
             int(d.get("positions", 0)), d.get("excitation", {}), d.get("device", {}),
             RoomInfo.from_dict(d["room"]) if d.get("room") else None, d.get("calibration_id"),
             ToneCorrection.from_dict(d["tone"]) if d.get("tone") else None,
+            None if d.get("measured_uncertainty_db") is None else np.asarray(d["measured_uncertainty_db"], float),
+            None if d.get("measured_noise_uncertainty_db") is None else np.asarray(d["measured_noise_uncertainty_db"], float),
         )

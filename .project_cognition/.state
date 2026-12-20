@@ -1,1 +1,1 @@
-{ "phase": "planning", "command": "new-plan", "note": "PLAN_002: Measurement v2 (noise profile, uncertainty, regions, smart sweep, gated excitations)", "timestamp": "2026-12-21T00:00:00" }
+{ "phase": "implementation", "command": "plan_002", "note": "P2 done (ADR_011); next P3 region-aware windows", "timestamp": "2026-12-21T00:00:00" }

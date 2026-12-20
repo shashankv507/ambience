@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -27,7 +28,8 @@ from ambience_dsp.io.wav import read_wav, write_wav
 from ambience_dsp.measurement import LogSweep, SweepSequence, assess
 from ambience_dsp.measurement.noise import noise_profile
 from ambience_dsp.response import FractionalOctave, PowerAverage, RoomEqSmoothing, TimeWindow, ir_to_response
-from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints, verify_tone
+from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints, verify_regions, verify_tone
+from ambience_dsp.session.combine import weighted_average
 from ambience_dsp.sim import SimMode, SimulatedRoom, simulate_recording
 from ambience_dsp.targets import HouseCurve, RolloffTarget, align
 
@@ -110,6 +112,33 @@ def main() -> None:
                   "stationarity_db": prof.stationarity_db, "noise_gain": SWEEP.noise_gain(freqs, rec0.size),
                   "residual_length": resid.size, "residual_head": resid[:2000], "residual_rms": float(np.sqrt(np.mean(resid**2)))}
 
+    # P2 (ADR_011): uncertainty-weighted averaging, gated fit, per-region verification.
+    wrng = np.random.default_rng(21)
+    w_mags = wrng.normal(0, 4, (3, freqs.size))
+    w_u = wrng.uniform(0.05, 2.0, (3, freqs.size))
+    w_sm = np.array([FractionalOctave(6).apply(FrequencyResponse(freqs, m)).magnitude_db for m in w_mags])
+    w_plain, w_smooth = weighted_average(freqs, w_mags, w_u), weighted_average(freqs, w_mags, w_u, w_sm)
+    wa = session.weighted()
+    fit_u = PeqFitter().fit(measured, target_db, c, wa.uncertainty_db)
+    v_profile = replace(session.build_profile("Golden room", tone=None), measured=measured, target_db=target_db, constraints=c,
+                        measured_noise_uncertainty_db=wa.noise_uncertainty_db)
+    v_corrected = avg.with_magnitude(avg.magnitude_db + fit.filters.response_db(freqs, SWEEP.fs) - 1.5, stage="corrected")
+    v_regions = verify_regions(v_profile, v_corrected, wa.noise_uncertainty_db)
+    weighted_case = {
+        "synthetic": {"mags_db": w_mags, "u_db": w_u, "smoothed_db": w_sm,
+                      **{f"{k}_{n}": getattr(w, a) for n, w in (("plain", w_plain), ("smooth", w_smooth))
+                         for k, a in (("db", "magnitude_db"), ("u", "uncertainty_db"), ("noise_u", "noise_uncertainty_db"),
+                                      ("tau", "tau_db"))}},
+        "session": {"db": wa.magnitude_db, "u": wa.uncertainty_db, "noise_u": wa.noise_uncertainty_db, "tau": wa.tau_db,
+                    "u_frac3": session.weighted(3).uncertainty_db,
+                    "regional_u": [m.regional_uncertainty_db() for m in session.measurements]},
+        "fit": {"filters": fit_u.filters.to_dict(), "metrics": dict(fit_u.metrics)},
+        "verify": {"corrected_db": v_corrected.magnitude_db,
+                   "regions": [{"name": r.name, "rms_before_db": r.rms_before_db, "rms_after_db": r.rms_after_db,
+                                "uncertainty_db": r.uncertainty_db, "peaks_only": r.peaks_only, "verdict": r.verdict}
+                               for r in v_regions]},
+    }
+
     ir0 = session.measurements[0].ir
     rng = np.random.default_rng(3)
     data = {
@@ -117,6 +146,7 @@ def main() -> None:
                   "signal_length": SWEEP.signal().size},
         "delay_s": DELAY_S,
         "noise": noise_case,
+        "weighted": weighted_case,
         "sequence": {"params": seq.to_dict(), "wav": seq_path.name, "signal_length": seq.signal().size,
                      "segment_lengths": [x.size for x in seq.segments(seq_rec)], "response_db": sm.response.magnitude_db,
                      "ir_head": sm.ir.samples[:2400], "peak_index": sm.ir.peak_index, "delay_s": sm.ir.delay_s,

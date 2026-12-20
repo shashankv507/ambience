@@ -103,7 +103,8 @@ def test_tone_verification_on_a_colored_speaker():
     both = FilterSet.of(list(coloration.filters) + list(p.correction.filters) + list(p.tone.filters))
     corrected = _session(both).average()
     tv = verify_tone(p, corrected)
-    assert tv.improved and tv.rms_after_db < 0.6 * tv.rms_before_db, tv
+    # ≥ 30 %: with uncertainty gating (ADR_011) small corrections inside the 4-position error bar are not made.
+    assert tv.improved and tv.rms_after_db < 0.7 * tv.rms_before_db, tv
     assert tv.matches_prediction, tv
     v = verify(p, corrected, include_tone=True)
     assert v.improved and v.matches_prediction, v

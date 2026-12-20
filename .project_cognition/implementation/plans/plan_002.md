@@ -37,7 +37,7 @@ PLAN_001 delivered the platform (M0–M2 code complete, M3/M4 still apply, carri
    - Engine-check and stability metrics move to smoothed, per-region values.
    - Offline validation on the saved recordings: predicted noise-only variation vs observed variation, per band.
    - ADR for the uncertainty model.
-2. **P2 — Use the uncertainty.**
+2. **P2 — Use the uncertainty.** ✅ Done 2026-12-21 (ADR_011).
    - Inverse-variance position averaging (absorbs review item 2.2).
    - Uncertainty-weighted fitting; no correction where the error bar is at least the correction size.
    - Per-region verification ("bass improved 4.1 ± 0.4 dB").

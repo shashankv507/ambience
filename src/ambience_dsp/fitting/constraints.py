@@ -71,7 +71,8 @@ class FitResult:
 class Fitter(Protocol):
     name: str
 
-    def fit(self, measured: FrequencyResponse, target_db: np.ndarray, constraints: FitConstraints) -> FitResult: ...
+    def fit(self, measured: FrequencyResponse, target_db: np.ndarray, constraints: FitConstraints,
+            uncertainty_db: np.ndarray | None = None) -> FitResult: ...
 
 
 FITTERS: Registry[type] = Registry("fitter")

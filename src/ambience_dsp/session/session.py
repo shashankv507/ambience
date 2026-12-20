@@ -19,8 +19,10 @@ from ..measurement import (
     LogSweep, QualityReport, QualityThresholds, SweepSequence, assess, coherent_average, condition, ir_snr_db, quality_issues,
     repeat_spread_db,
 )
+from ..measurement.quality import region_issues
 from ..measurement.noise import NoiseProfile, noise_profile
-from ..measurement.uncertainty import noise_floor_db, region_quality, uncertainty_db, window_energy
+from ..measurement.uncertainty import noise_floor_db, region_quality, regional, uncertainty_db, window_energy
+from .combine import WeightedAverage, weighted_average
 from ..response import (
     Averager, FractionalOctave, MicCalibration, PowerAverage, RoomEqSmoothing, Smoother, TimeWindow, Window, ir_to_response,
 )
@@ -50,6 +52,12 @@ class Measurement:
     t_eff_s: np.ndarray | None = None         # effective analysis-window length per frequency
     sweeps_db: np.ndarray | None = None       # per-sweep magnitudes (N×F) when repeated sweeps were averaged
     n_avg: int = 1
+
+    def regional_uncertainty_db(self) -> np.ndarray | None:
+        """Uncertainty at each region's own resolution (bass 1/12 octave … treble 1/3)."""
+        if self.noise_floor_db is None:
+            return None
+        return regional(self.response.freqs, self.uncertainty_db)
 
     def uncertainty_db(self, fraction: float) -> np.ndarray | None:
         """1-σ uncertainty of the 1/fraction-octave-smoothed response (None without a noise model)."""
@@ -124,7 +132,7 @@ class MeasurementSession:
         ir = avg_ir or irs[0]
         snr = ir_snr_db(ir) if avg_ir is not None else float(np.mean([q.ir_snr_db for q in qs]))
         quality = QualityReport(pk, clip, snr, bands, ir.delay_s,
-                                quality_issues(pk, clip, snr, bands, self.config.thresholds, repeat_rms_db=spread),
+                                quality_issues(pk, clip, snr, bands, self.config.thresholds),  # repeats: per region
                                 sweeps=len(irs), repeat_rms_db=spread)
         noise = self._noise_model(sw, segs, irs, np.array([r.magnitude_db for r in per_sweep]))
         if avg_ir is not None:
@@ -162,7 +170,8 @@ class MeasurementSession:
         if noise is not None:
             regions = region_quality(self._freqs, resp.magnitude_db, noise.floor_db, noise.t_eff_s, noise.n_avg,
                                      noise.sweeps_db)
-            quality = replace(quality, regions=regions)
+            quality = replace(quality, regions=regions,
+                              issues=tuple(quality.issues) + region_issues(regions, self.config.thresholds))
             floor, sweeps = noise.floor_db, noise.sweeps_db
         if self.calibration is not None:
             shift = self.calibration.apply(resp).magnitude_db - resp.magnitude_db  # same correction for signal and noise
@@ -183,8 +192,34 @@ class MeasurementSession:
             raise ValueError("no measurements in session")
 
     def average(self, weights: Sequence[float] | None = None) -> FrequencyResponse:
+        """Room average. With noise models on every position and the power averager, positions are
+        weighted by their uncertainty (:func:`weighted_average`); otherwise the configured averager."""
         self._require()
+        wa = self.weighted() if weights is None else None
+        if wa is not None:
+            return FrequencyResponse(self._freqs, wa.magnitude_db, None,
+                                     {"average": "uncertainty_weighted", "count": len(self.measurements)})
         return self.config.averager.combine([m.response for m in self.measurements], weights)
+
+    def weighted(self, fraction: float | None = None) -> WeightedAverage | None:
+        """Uncertainty-weighted average and its uncertainty (at each region's resolution, or at 1/``fraction``
+        octave), or None if any position lacks a noise model."""
+        self._require()
+        if not isinstance(self.config.averager, PowerAverage):
+            return None
+        us = [m.regional_uncertainty_db() if fraction is None else m.uncertainty_db(fraction) for m in self.measurements]
+        if any(u is None for u in us):
+            return None
+        mags = np.array([m.response.interpolate(self._freqs).magnitude_db for m in self.measurements])
+        def smoothed(db: np.ndarray) -> np.ndarray:
+            resp = FrequencyResponse(self._freqs, db)
+            at = lambda fr: FractionalOctave(fr).apply(resp).magnitude_db
+            return regional(self._freqs, at) if fraction is None else at(fraction)
+        return weighted_average(self._freqs, mags, np.array(us), np.array([smoothed(m) for m in mags]))
+
+    def average_uncertainty_db(self) -> np.ndarray | None:
+        wa = self.weighted()
+        return None if wa is None else wa.uncertainty_db
 
     def analyze(self, passes: Sequence[Any] = DEFAULT_PASSES) -> AnalysisReport:
         self._require()
@@ -208,14 +243,19 @@ class MeasurementSession:
             target = RolloffTarget(target, float(cutoff))
         measured = self.config.fit_smoother.apply(self.average())
         target_db = align(target.evaluate(measured.freqs), measured, self.config.analysis.reference_band)
-        result = (fitter or PeqFitter()).fit(measured, target_db, c)
+        wa = self.weighted()
+        u_fit = None if wa is None else wa.uncertainty_db
+        result = (fitter or PeqFitter()).fit(measured, target_db, c, u_fit)
         average = self.average()
+        tone_u = self.weighted(tone.smoothing_fraction) if tone else None
         tone_fit = fit_tone(average, target.evaluate(average.freqs), result.filters, c, tone,
-                           calibrated=self.calibration is not None) if tone else None
+                           calibrated=self.calibration is not None,
+                           uncertainty_db=None if tone_u is None else tone_u.uncertainty_db) if tone else None
         return RoomProfile(
             name=name, created_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"), measured=measured,
             target_db=target_db, target=target.to_dict(), correction=result.filters, constraints=c, report=report,
             fit_metrics=dict(result.metrics), predicted=result.predicted, positions=len(self.measurements),
             excitation=self.config.excitation.to_dict(), device=self.device, room=self.room,
             calibration_id=self.calibration.mic_id if self.calibration else None, tone=tone_fit,
+            measured_uncertainty_db=u_fit, measured_noise_uncertainty_db=None if wa is None else wa.noise_uncertainty_db,
         )

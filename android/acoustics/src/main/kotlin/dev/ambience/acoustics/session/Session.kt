@@ -63,6 +63,12 @@ class Measurement(
     val sweepsDb: List<DoubleArray>? = null,
     val nAvg: Int = 1,
 ) {
+    /** Uncertainty at each region's own resolution (bass 1/12 octave … treble 1/3). */
+    fun regionalUncertaintyDb(): DoubleArray? {
+        if (noiseFloorDb == null) return null
+        return Uncertainty.regional(response.freqs) { uncertaintyDb(it)!! }
+    }
+
     /** 1-σ uncertainty of the 1/fraction-octave-smoothed response (null without a noise model). */
     fun uncertaintyDb(fraction: Double): DoubleArray? {
         val floor = noiseFloorDb ?: return null
@@ -138,7 +144,8 @@ class MeasurementSession(
             floor = DoubleArray(freqs.size) { floor[it] + shift[it] }
             sweeps = sweeps?.map { s -> DoubleArray(s.size) { s[it] + shift[it] } }
         }
-        return Measurement(label, ir, resp, quality.copy(regions = regions), floor, noise.tEffS, sweeps, noise.nAvg)
+        val q = quality.copy(regions = regions, issues = quality.issues + Quality.regionIssues(regions, config.thresholds))
+        return Measurement(label, ir, resp, q, floor, noise.tEffS, sweeps, noise.nAvg)
     }
 
     /**
@@ -163,7 +170,7 @@ class MeasurementSession(
         val clip = qs.maxOf { it.clipFraction }
         val ir = avgIr ?: irs[0]
         val snr = if (avgIr != null) Quality.irSnrDb(avgIr) else qs.map { it.irSnrDb }.average()
-        val issues = Quality.issues(pk, clip, snr, bands.mapKeys { it.key.toDouble() }, config.thresholds, repeatRmsDb = spread)
+        val issues = Quality.issues(pk, clip, snr, bands.mapKeys { it.key.toDouble() }, config.thresholds)  // repeats: per region
         val quality = QualityReport(pk, clip, snr, bands, ir.delayS, issues, irs.size, spread)
         val resp = if (avgIr != null) Spectrum.irToResponse(avgIr, freqs, config.window) else PowerAverage.combine(perSweep)
         return finish(label, ir, resp, quality, noiseModel(sw, segs, irs, perSweep.map { it.db }))
@@ -176,10 +183,36 @@ class MeasurementSession(
 
     fun remove(label: String) { _measurements.removeAll { it.label == label } }
 
+    /**
+     * Room average. With noise models on every position and the power averager, positions are weighted
+     * by their uncertainty ([weighted]); otherwise the configured averager.
+     */
     fun average(weights: List<Double>? = null): FrequencyResponse {
         require(_measurements.isNotEmpty()) { "no measurements in session" }
+        val wa = if (weights == null) weighted() else null
+        if (wa != null) return FrequencyResponse(freqs, wa.db, mapOf("average" to "uncertainty_weighted", "count" to _measurements.size.toString()))
         return config.averager.combine(_measurements.map { it.response }, weights)
     }
+
+    /**
+     * Uncertainty-weighted average and its uncertainty, at each region's resolution or at 1/[fraction]
+     * octave; null if any position lacks a noise model (Python `weighted`).
+     */
+    fun weighted(fraction: Double? = null): WeightedAverage? {
+        require(_measurements.isNotEmpty()) { "no measurements in session" }
+        if (config.averager !== PowerAverage) return null
+        val us = _measurements.map { if (fraction == null) it.regionalUncertaintyDb() else it.uncertaintyDb(fraction) }
+        if (us.any { it == null }) return null
+        val mags = _measurements.map { it.response.interpolate(freqs).db }
+        val smoothed = mags.map { db ->
+            val r = FrequencyResponse(freqs, db)
+            val at = { fr: Double -> FractionalOctave(fr).apply(r).db }
+            if (fraction == null) Uncertainty.regional(freqs, atFraction = at) else at(fraction)
+        }
+        return Combine.weightedAverage(freqs, mags, us.map { it!! }, smoothed)
+    }
+
+    fun averageUncertaintyDb(): DoubleArray? = weighted()?.uncertaintyDb
 
     fun analyze(passes: List<AnalysisPass> = Analysis.DEFAULT_PASSES.map { it.second }): AnalysisReport {
         val ctx = AnalysisContext(average(), _measurements.map { it.response }, _measurements.map { it.ir },
@@ -203,12 +236,17 @@ class MeasurementSession(
         val t = if (followSpeakerRolloff && cutoff != null && cutoff > freqs[0] * 1.01) RolloffTarget(target, cutoff) else target
         val measured = config.fitSmoother.apply(average())
         val targetDb = Targets.align(t.evaluate(measured.freqs), measured, config.analysis.referenceBand)
-        val result = fitter.fit(measured, targetDb, c)
+        val wa = weighted()
+        val result = fitter.fit(measured, targetDb, c, wa?.uncertaintyDb)
         val avg = average()
-        val toneFit = tone?.let { Tonal.fit(avg, t.evaluate(avg.freqs), result.filters, c, it, calibrated = calibration != null) }
+        val toneFit = tone?.let {
+            Tonal.fit(avg, t.evaluate(avg.freqs), result.filters, c, it, calibrated = calibration != null,
+                uncertaintyDb = weighted(it.smoothingFraction)?.uncertaintyDb)
+        }
         return RoomProfile(
             name, Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(), measured, targetDb, t, result.filters, c,
             report, result.metrics, result.predicted, _measurements.size, config.excitation, device, room, calibration?.micId, toneFit,
+            wa?.uncertaintyDb, wa?.noiseUncertaintyDb,
         )
     }
 }

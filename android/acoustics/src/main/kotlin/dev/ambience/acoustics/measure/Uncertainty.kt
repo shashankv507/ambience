@@ -88,11 +88,26 @@ object Uncertainty {
             val rep = if (sweepsDb != null && sweepsDb.size > 1) {
                 val s = repeatStdDb(freqs, sweepsDb, r.fraction); sqrt(idx.sumOf { s[it] * s[it] } / idx.size)
             } else null
+            // Medians: a region edge below the speaker's range (capped σ) would dominate an RMS.
             RegionQuality(r.name, r.fLo, r.fHi, r.fraction, median(DoubleArray(idx.size) { rs[idx[it]] - fl[idx[it]] }),
-                sqrt(idx.sumOf { u[it] * u[it] } / idx.size), rep)
+                median(DoubleArray(idx.size) { u[idx[it]] }), rep)
         }
 
-    private fun median(x: DoubleArray): Double {
+    /** Stitches a per-frequency quantity evaluated at each region's own resolution (Python `regional`). */
+    fun regional(freqs: DoubleArray, regions: List<Region> = Regions.DEFAULT, atFraction: (Double) -> DoubleArray): DoubleArray {
+        val out = DoubleArray(freqs.size) { Double.NaN }
+        val cache = HashMap<Double, DoubleArray>()
+        val at = { fr: Double -> cache.getOrPut(fr) { atFraction(fr) } }
+        for (r in regions) for (i in freqs.indices) if (freqs[i] >= r.fLo && freqs[i] < r.fHi) out[i] = at(r.fraction)[i]
+        val first = regions.first(); val last = regions.last()
+        for (i in freqs.indices) {
+            if (freqs[i] < first.fLo) out[i] = at(first.fraction)[i]
+            if (freqs[i] >= last.fHi) out[i] = at(last.fraction)[i]
+        }
+        return out
+    }
+
+    internal fun median(x: DoubleArray): Double {
         val s = x.sorted(); val n = s.size
         return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2
     }

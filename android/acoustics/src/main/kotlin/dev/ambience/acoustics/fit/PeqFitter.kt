@@ -33,20 +33,28 @@ class PeqFitter(
 
     private data class P(val fc: Double, val gain: Double, val q: Double)
 
-    override fun fit(measured: FrequencyResponse, targetDb: DoubleArray, c: FitConstraints): FitResult {
+    /**
+     * [uncertaintyDb] (ADR_011): uncertain points weigh less, no filter starts on a feature inside the
+     * uncertainty, and a filter must exceed [GATE_K]·σ at its centre to be kept.
+     */
+    override fun fit(measured: FrequencyResponse, targetDb: DoubleArray, c: FitConstraints, uncertaintyDb: DoubleArray?): FitResult {
         val freqs = measured.freqs
         val error = DoubleArray(freqs.size) { measured.db[it] - targetDb[it] }
         val band = FitMetrics.evaluationWeights(freqs, c)
         val lo = c.fMin / 2; val hi = min(c.fMax * 2, c.fs * 0.45)
         val sel = freqs.indices.filter { freqs[it] >= lo && freqs[it] <= hi }
-        val ctx = Ctx(DoubleArray(sel.size) { freqs[sel[it]] }, DoubleArray(sel.size) { error[sel[it]] }, DoubleArray(sel.size) { band[sel[it]] }, c)
+        val u = DoubleArray(sel.size) { uncertaintyDb?.get(sel[it]) ?: 0.0 }
+        val wBand = DoubleArray(sel.size) { band[sel[it]] / (1 + (u[it] / U_REF_DB).pow(2)) }
+        val ctx = Ctx(DoubleArray(sel.size) { freqs[sel[it]] }, DoubleArray(sel.size) { error[sel[it]] }, wBand, c,
+            if (uncertaintyDb != null) u else null)
+        val keep = { ps: List<P> -> ps.filter { abs(it.gain) >= max(c.minAbsGainDb, GATE_K * interp(it.fc, ctx.f, u)) } }
 
         var params = greedy(ctx)
         if (params.isNotEmpty()) {
             params = refine(ctx, params)
-            val pruned = mergeSimilar(params.filter { abs(it.gain) >= c.minAbsGainDb }, c)
+            val pruned = mergeSimilar(keep(params), c)
             params = if (pruned.isNotEmpty() && pruned.size != params.size) refine(ctx, pruned) else pruned
-            params = params.filter { abs(it.gain) >= c.minAbsGainDb }
+            params = keep(params)
         }
         val specs = params.sortedBy { it.fc }.map { FilterSpec(FilterKinds.PEAKING, round(it.fc, 2), round(it.gain, 2), round(it.q, 3)) }
         val fset = enforceBoostCap(FilterSet(specs, name = "room_correction"), freqs, c)
@@ -58,8 +66,8 @@ class PeqFitter(
         return FitResult(fset, correction, predicted, m)
     }
 
-    /** Fitting data restricted to the band ± spill; trig of the grid precomputed for fast evaluation. */
-    private class Ctx(val f: DoubleArray, val e: DoubleArray, val wBand: DoubleArray, val c: FitConstraints) {
+    /** Fitting data restricted to the band Â± spill; trig of the grid precomputed for fast evaluation. */
+    private class Ctx(val f: DoubleArray, val e: DoubleArray, val wBand: DoubleArray, val c: FitConstraints, val u: DoubleArray? = null) {
         val inRange = BooleanArray(f.size) { f[it] >= c.fMin && f[it] <= c.fMax }
         val noBoost = BooleanArray(f.size) { c.lowLimitHz != null && f[it] < c.lowLimitHz }
         private val cos1 = DoubleArray(f.size) { cos(2 * PI * f[it] / c.fs) }
@@ -69,7 +77,7 @@ class PeqFitter(
 
         /**
          * Peaking filter magnitude in dB on the grid. Numerator and denominator are
-         * evaluated as complex values before squaring: expanding |H|� into a cosine
+         * evaluated as complex values before squaring: expanding |H|² into a cosine
          * polynomial cancels ~7 digits for high-Q bass filters and makes the cost
          * surface too jagged for the optimiser's finite-difference Jacobian.
          */
@@ -95,7 +103,9 @@ class PeqFitter(
             for (i in x.f.indices) {
                 val r = x.e[i] + corr[i]
                 val allowBoost = x.wBand[i] > 0 && (c.lowLimitHz == null || x.f[i] >= c.lowLimitHz)
-                val score = (if (r > 0) r else -r * c.dipWeight * (if (allowBoost) 1.0 else 0.0)) * (if (w[i] > 0) 1.0 else 0.0)
+                var score = (if (r > 0) r else -r * c.dipWeight * (if (allowBoost) 1.0 else 0.0)) * (if (w[i] > 0) 1.0 else 0.0)
+                // A feature inside the uncertainty is not a target.
+                if (x.u != null) score -= GATE_K * x.u[i] * (if (w[i] > 0) 1.0 else 0.0)
                 if (score > bestScore) { bestScore = score; best = i }
             }
             if (bestScore < c.toleranceDb) return params
@@ -170,6 +180,23 @@ class PeqFitter(
     }
 
     companion object {
+        /** A filter's gain must exceed this many σ of the measurement at its centre (ADR_011). */
+        const val GATE_K = 2.0
+        /** Uncertainty at which a point's fit weight halves. */
+        const val U_REF_DB = 0.5
+
+        /** Linear interpolation of [y] over increasing [x], clamped at the ends (numpy `interp`). */
+        internal fun interp(x0: Double, x: DoubleArray, y: DoubleArray): Double {
+            if (x.isEmpty()) return 0.0
+            if (x0 <= x[0]) return y[0]
+            if (x0 >= x[x.size - 1]) return y[y.size - 1]
+            var j = java.util.Arrays.binarySearch(x, x0)
+            if (j >= 0) return y[j]
+            j = -j - 1
+            val t = (x0 - x[j - 1]) / (x[j] - x[j - 1])
+            return y[j - 1] + t * (y[j] - y[j - 1])
+        }
+
         /** Hard guarantee: the summed correction never exceeds the boost cap anywhere. */
         fun enforceBoostCap(set: FilterSet, freqs: DoubleArray, c: FitConstraints): FilterSet {
             val fs = c.fs.toDouble()

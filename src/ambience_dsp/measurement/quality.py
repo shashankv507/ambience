@@ -22,6 +22,8 @@ class QualityThresholds:
     max_clip_fraction: float = 1e-4
     min_level_dbfs: float = -50.0
     max_repeat_rms_db: float = 1.5
+    # Half the fitter's 1 dB tolerance: with the 2σ gate (ADR_011) every correction the fitter would make can pass.
+    max_region_uncertainty_db: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,7 @@ class RegionQuality:
     f_hi: float
     fraction: float
     snr_db: float               # median smoothed SNR in the region (single sweep)
-    uncertainty_db: float       # RMS uncertainty of the (averaged) measurement at the region's resolution
+    uncertainty_db: float       # median uncertainty of the (averaged) measurement at the region's resolution
     repeat_db: float | None     # RMS sweep-to-sweep std at that resolution (None for one sweep)
 
     def to_dict(self) -> dict[str, Any]:
@@ -174,6 +176,27 @@ def assess(recording: np.ndarray, ir: ImpulseResponse, fs: int, pre_silence_s: f
         bands = band_snr_db(recording[arrival: arrival + int(1.0 * fs) * 4], noise, fs)
 
     return QualityReport(pk, clip, snr, bands, ir.delay_s, quality_issues(pk, clip, snr, bands, thresholds, correction_band))
+
+
+REGION_LABELS = {"bass": "Bass", "low_mid": "Low mids", "mid": "Mids", "treble": "Treble"}
+CORRECTED_REGIONS = ("bass", "low_mid", "mid")  # treble is not corrected without a calibrated mic
+NOISY_SNR_DB = 30.0  # below this the uncertainty is noise-driven, above it the chain or position changed
+
+
+def region_issues(regions: Sequence["RegionQuality"], thresholds: "QualityThresholds") -> tuple[str, ...]:
+    """Regions used for correction whose uncertainty exceeds ``max_region_uncertainty_db``, with the likely cause."""
+    out = []
+    for r in regions:
+        if r.name not in CORRECTED_REGIONS or r.uncertainty_db <= thresholds.max_region_uncertainty_db:
+            continue
+        label = REGION_LABELS.get(r.name, r.name)
+        if r.repeat_db is None or r.snr_db < NOISY_SNR_DB:
+            out.append(f"{label} measurement is uncertain (±{r.uncertainty_db:.1f} dB): the test sound is only {r.snr_db:.0f} dB above "
+                       "the room noise there. Raise the volume or make the room quieter.")
+        else:
+            out.append(f"{label} measurement is uncertain (±{r.uncertainty_db:.1f} dB): the repeated sweeps disagree. "
+                       "Keep the phone still and the room quiet, then measure again.")
+    return tuple(out)
 
 
 def quality_issues(pk: float, clip: float, snr: float, bands: dict[float, float], thresholds: QualityThresholds,
