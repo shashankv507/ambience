@@ -117,22 +117,3 @@ data class FilterSet(
         const val DEFAULT_FS = 48000.0
     }
 }
-
-object GraphicEq {
-    val ISO_10_BAND = doubleArrayOf(31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
-
-    /** Peaking filters with Q matching band spacing; zero-gain bands are omitted (mirror of Python). */
-    fun of(gainsDb: DoubleArray, centersHz: DoubleArray = ISO_10_BAND, name: String = "graphic"): FilterSet {
-        require(gainsDb.size == centersHz.size) { "gains and centers must have the same length" }
-        val spacing = if (centersHz.size > 1) {
-            (1 until centersHz.size).map { log2(centersHz[it]) - log2(centersHz[it - 1]) }.sorted().let { d ->
-                if (d.size % 2 == 1) d[d.size / 2] else (d[d.size / 2 - 1] + d[d.size / 2]) / 2
-            }
-        } else 1.0
-        val q = Biquad.octaveBandwidthToQ(spacing)
-        return FilterSet(
-            centersHz.indices.filter { gainsDb[it] != 0.0 }.map { FilterSpec(FilterKinds.PEAKING, centersHz[it], gainsDb[it], q) },
-            name = name,
-        )
-    }
-}

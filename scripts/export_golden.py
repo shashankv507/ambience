@@ -12,7 +12,7 @@ import numpy as np
 
 from ambience_dsp.chain import ChainConfig, DynamicsProcessingRenderer, combine, correction_layer, protection_layer, soft_cap, style_layer
 from ambience_dsp.core import FrequencyGrid, FrequencyResponse, jsonable
-from ambience_dsp.filters import FILTER_TYPES, LOW_SHELF, PEAKING, FilterSet, FilterSpec, graphic_eq
+from ambience_dsp.filters import FILTER_TYPES, LOW_SHELF, PEAKING, FilterSet, FilterSpec, HIGH_SHELF, BAND_COUNTS, band_layout, graphic_eq, graphic_from_response
 from ambience_dsp.response import FractionalOctave, Psychoacoustic, RoomEqSmoothing
 
 GRID = FrequencyGrid(20, 20000, 24).freqs()
@@ -43,6 +43,20 @@ def chain_vectors() -> dict:
             "soft_cap": {"cap": 6.0, "knee": 0.5, "x": x.tolist(), "y": soft_cap(x, 6.0, 0.5).tolist()}}
 
 
+def graphic_vectors() -> dict:
+    """Band layouts and fader fitting (custom EQ band-count changes, free bands → faders)."""
+    sources = {
+        "graphic10": graphic_eq([4, 3, 0, 0, 0, -2, 0, 1, 2, 2]),
+        "parametric": FilterSet.of([FilterSpec(PEAKING, 63, -9, 6), FilterSpec(HIGH_SHELF, 6000, 4, 0.7),
+                                    FilterSpec(PEAKING, 2500, 14, 2)]),
+    }
+    cases = [{"source": name, "source_filters": fs.to_dict(), "n_bands": n, "centers": list(band_layout(n)),
+              "gains": graphic_from_response(fs, n),
+              "graphic_q": graphic_eq([1.0] * n).filters[0].q}
+             for name, fs in sources.items() for n in BAND_COUNTS]
+    return {"cases": cases}
+
+
 def smoothing_vectors() -> dict:
     rng = np.random.default_rng(1)
     f = FrequencyGrid(20, 20000, 48).freqs()
@@ -57,7 +71,8 @@ def main() -> None:
     ap.add_argument("out", type=Path)
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    for name, fn in (("filters", filters_vectors), ("chain", chain_vectors), ("smoothing", smoothing_vectors)):
+    for name, fn in (("filters", filters_vectors), ("chain", chain_vectors), ("smoothing", smoothing_vectors),
+                     ("graphic", graphic_vectors)):
         (args.out / f"{name}.json").write_text(json.dumps(jsonable(fn())))
         print(f"wrote {args.out / (name + '.json')}")
 

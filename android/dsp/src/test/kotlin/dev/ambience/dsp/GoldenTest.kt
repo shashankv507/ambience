@@ -74,6 +74,21 @@ class GoldenTest {
     }
 
     @Test
+    fun graphicLayoutsAndFaderFitMatchPython() {
+        val cases = load("graphic.json").getValue("cases").jsonArray
+        assertEquals(8, cases.size)
+        for (c in cases) {
+            val o = c.jsonObject
+            val n = o.getValue("n_bands").jsonPrimitive.int
+            val label = "${o.getValue("source").jsonPrimitive.content}/$n"
+            assertCurve(o.doubles("centers"), GraphicEq.layout(n), 0.0, "$label centers")
+            assertEquals(label, o.getValue("graphic_q").jsonPrimitive.double, GraphicEq.qFor(GraphicEq.layout(n)), 1e-12)
+            val source = Documents.json.decodeFromJsonElement(FilterSet.serializer(), o.getValue("source_filters"))
+            assertCurve(o.doubles("gains"), GraphicEq.fromResponse(source, n), 1e-6, "$label gains")
+        }
+    }
+
+    @Test
     fun goldenChainSchemaVersionIsSupported() {
         // golden files are raw dicts; the envelope is exercised in DocumentsTest
         assertTrue(load("filters.json").getValue("cases").jsonArray.first().jsonObject.getValue("fs").jsonPrimitive.int > 0)

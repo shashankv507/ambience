@@ -26,12 +26,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSetup(transform: (DeviceSetup) -> DeviceSetup) =
         repository.updateSetup(active.value.device.key, transform)
 
-    fun newGraphicStyle(name: String): SoundStyle =
-        repository.saveStyle(SoundStyle(UUID.randomUUID().toString(), name, FilterSet(), List(10) { 0.0 })
-            .withGraphicGains(List(10) { 0.0 }))
-
-    fun newParametricStyle(name: String): SoundStyle =
-        repository.saveStyle(SoundStyle(UUID.randomUUID().toString(), name, FilterSet(name = name)))
+    /** A new flat 10-band custom EQ with a unique "My EQ n" name. */
+    fun newCustomStyle(): SoundStyle {
+        val names = repository.allStyles().map { it.name }.toSet()
+        val name = generateSequence(1) { it + 1 }.map { if (it == 1) "My EQ" else "My EQ $it" }.first { it !in names }
+        val gains = List(10) { 0.0 }
+        return repository.saveStyle(SoundStyle(UUID.randomUUID().toString(), name, FilterSet(name = name), gains).withGraphicGains(gains))
+    }
 
     fun importProfile(uri: Uri, onResult: (String) -> Unit) = viewModelScope.launch {
         val message = withContext(Dispatchers.IO) {

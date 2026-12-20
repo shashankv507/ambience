@@ -4,7 +4,7 @@ from scipy import signal
 
 from ambience_dsp.core import dumps, loads
 from ambience_dsp.filters import (
-    FILTER_TYPES, HIGH_PASS, HIGH_SHELF, LOW_SHELF, NOTCH, PEAKING, FilterSet, FilterSpec, biquad, graphic_eq,
+    FILTER_TYPES, HIGH_PASS, HIGH_SHELF, LOW_SHELF, NOTCH, PEAKING, FilterSet, FilterSpec, band_layout, biquad, graphic_eq, graphic_from_response,
 )
 
 FS = 48000
@@ -80,3 +80,33 @@ def test_graphic_eq_bands_sum_smoothly():
 
 def test_q_bandwidth_inverse():
     assert biquad.q_to_octave_bandwidth(biquad.octave_bandwidth_to_q(1 / 3)) == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("n", [5, 10, 15, 31])
+def test_band_layouts_are_ascending_and_sized(n):
+    c = band_layout(n)
+    assert len(c) == n and list(c) == sorted(c)
+
+
+def test_unknown_band_layout_rejected():
+    with pytest.raises(ValueError):
+        band_layout(12)
+
+
+@pytest.mark.parametrize("n", [5, 10, 15, 31])
+def test_graphic_from_response_matches_source_at_centres(n):
+    src = FilterSet.of([FilterSpec(PEAKING, 63, -9, 6), FilterSpec(HIGH_SHELF, 6000, 4, 0.7)])
+    c = np.asarray(band_layout(n))
+    g = graphic_from_response(src, n)
+    err = graphic_eq(g, c).response_db(c, include_preamp=False) - src.response_db(c, include_preamp=False)
+    assert np.abs(err).max() < 0.05
+
+
+def test_graphic_from_response_round_trips_same_layout():
+    g = [4, 3, 0, 0, 0, -2, 0, 1, 2, 2]
+    assert graphic_from_response(graphic_eq(g), 10) == pytest.approx(g, abs=1e-6)
+
+
+def test_graphic_from_response_clips_gains():
+    g = graphic_from_response(FilterSet.of([FilterSpec(PEAKING, 1000, 20, 1)]), 10, max_gain_db=12)
+    assert max(g) <= 12.0

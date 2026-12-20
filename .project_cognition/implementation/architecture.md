@@ -57,6 +57,7 @@ Package layout, domain model and the full list of extension points: see `plans/p
 | ESS as the main measurement method | Robust to delay, separates distortion | ADR_004 |
 | Control-path DSP in Kotlin (JVM, golden-tested); C++ only for real-time paths | Faster iteration; microsecond-scale maths doesn't need native code | ADR_005 |
 | Separate broad "tone correction" layer above the room-mode region | Fixes speaker coloration and balance without chasing position-specific comb filtering | ADR_006 |
+| One custom-EQ editor (Simple 5/10/15/31 faders ↔ Advanced free bands) on an interactive graph, with live preview via a style-layer override | Edit what you hear, hear it while editing, safety layers stay in the chain | ADR_007 |
 
 ## Constraints
 - Never boost dips; total boost capped (default +3 dB); headroom applied automatically; limiter always on.
@@ -83,3 +84,4 @@ Package layout, domain model and the full list of extension points: see `plans/p
   - The level check judges the speaker's own range: the lowest octave within 20 dB of its strongest band, not always 63/125 Hz. Phone speakers could never pass the old rule.
   - Tone correction layer (ADR_006) in Python, Kotlin, profile documents, setups (`tone_enabled`/`tone_strength`), the Home slider, the wizard result and verification. 91 Python and 34 Kotlin tests pass.
   - Pending: the first real measurement by the user (TD-17 → Thump, and the phone speaker), then the drum-path export.
+- 2026-12-20: **Custom EQ editor redesigned** (ADR_007). `ui/eq/` contains `EqDraft` (pure editing rules), `EqEditorViewModel` (undo, copy-on-edit, preview), `EqGraph` (drag/paint), `Faders`, `BandPanel`, `EqEditor` and `StyleList` (curve thumbnails; tap to use). `AppGraph.setPreviewStyle` gives live preview. `GraphicEq` moved to its own file with 5/10/15/31 layouts and `fromResponse` (golden parity). 102 Python and 43 Kotlin tests pass.

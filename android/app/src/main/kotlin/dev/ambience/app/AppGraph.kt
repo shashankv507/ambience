@@ -8,6 +8,7 @@ import dev.ambience.data.AppState
 import dev.ambience.data.OutputDevice
 import dev.ambience.data.OutputDeviceMonitor
 import dev.ambience.data.SetupResolver
+import dev.ambience.data.SoundStyle
 import dev.ambience.dsp.BandEqConfig
 import dev.ambience.dsp.Chain
 import dev.ambience.dsp.ChainConfig
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -34,6 +36,8 @@ data class ActiveOutput(
     val chain: ChainConfig,
     val curve: CombinedCurve,
     val bands: BandEqConfig,
+    /** True while the custom EQ editor is playing an unsaved draft instead of the selected style. */
+    val previewing: Boolean = false,
 )
 
 /**
@@ -48,21 +52,31 @@ class AppGraph(context: Context) {
     val engine: EqEngine = DynamicsProcessingEngine(bandCount = repository.state.value.bandCount)
     val measurementIo: MeasurementIo = AndroidMeasurementIo(context)
 
-    val active: StateFlow<ActiveOutput> = combine(
-        repository.state, repository.userStyles, repository.profiles, devices.current,
-    ) { state, _, _, device -> build(state, device) }
-        .flowOn(Dispatchers.Default)
-        .stateIn(scope, SharingStarted.Eagerly, build(repository.state.value, devices.current.value))
+    private val previewStyle = MutableStateFlow<SoundStyle?>(null)
 
-    private fun build(state: AppState, device: OutputDevice): ActiveOutput {
+    val active: StateFlow<ActiveOutput> = combine(
+        repository.state, repository.userStyles, repository.profiles, devices.current, previewStyle,
+    ) { state, _, _, device, preview -> build(state, device, preview) }
+        .conflate()
+        .flowOn(Dispatchers.Default)
+        .stateIn(scope, SharingStarted.Eagerly, build(repository.state.value, devices.current.value, null))
+
+    private fun build(state: AppState, device: OutputDevice, preview: SoundStyle?): ActiveOutput {
         val setup = state.setupFor(device.key)
         val chain = SetupResolver.resolve(
-            state, setup, repository.style(setup.styleId), repository.profile(setup.profileId),
+            state, setup, preview ?: repository.style(setup.styleId), repository.profile(setup.profileId),
         )
         val curve = Chain.combine(chain)
         val bands = DynamicsProcessingRenderer(nBands = state.bandCount).render(curve)
-        return ActiveOutput(device, state, chain, curve, bands)
+        return ActiveOutput(device, state, chain, curve, bands, previewing = preview != null)
     }
+
+    /**
+     * Play [style] in place of the device's selected style (custom EQ live preview), or
+     * null to return to the selection. Correction, tone and every safety layer still
+     * apply, because only the style layer is swapped. Nothing is persisted.
+     */
+    fun setPreviewStyle(style: SoundStyle?) { previewStyle.value = style }
 
     val enabled = repository.state.map { it.enabled }
 

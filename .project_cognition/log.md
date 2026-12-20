@@ -42,3 +42,8 @@ Append entries; do not edit or remove past entries.
 - The user asked about corrections beyond booms. ADR_006 adds a separate broad tone layer above the modal region. Tuning lesson: with a dip weight of 0.25 the tone fit never lifted a broad 3 dB treble deficit (score 0.73 < 1 dB tolerance), so the tone layer uses 0.5.
 - Windows gotcha: Python's default file encoding here is cp1252, so scripted edits must pass `encoding="utf-8"`.
 - The user picked the phone mic for measuring; drum-path export is still pending confirmation. Rule kept: ask before playing any audio.
+
+## 2026-12-20 — Custom EQ editor redesign
+- The user found the style editor complicated. Approved redesign (ADR_007): one editor with Simple (faders) and Advanced (free bands) modes, an interactive graph, live preview on by default, and undo. The user also asked for a 31-band option "or an incremental menu", which became a 5/10/15/31 band picker, plus direct editing by dragging points on the curve.
+- Band-count changes fit fader gains to the response (damped fixed-point iteration, 30 steps, converges to 1e-9 dB at the centres) instead of interpolating, because overlapping 1/3-octave bands would otherwise change the sound. 10 → 31 reproduces the 10-band curve's ripple faithfully.
+- Preview swaps only the style layer in `AppGraph`, so the safety layers can't be bypassed. Not yet tried on the device (the phone was disconnected when the build finished).
