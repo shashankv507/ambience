@@ -159,7 +159,7 @@ object Grid {
         val size: Int get() = Math.round(kotlin.math.log2(fMax / fMin) * pointsPerOctave).toInt() + 1
         fun freqs(): DoubleArray {
             val a = ln(fMin); val b = ln(fMax); val n = size
-            return DoubleArray(n) { i -> if (i == n - 1) fMax else exp(a + (b - a) * i / (n - 1)) }
+            return DoubleArray(n) { i -> if (i == n - 1) fMax else if (i == 0) fMin else exp(a + (b - a) * i / (n - 1)) } // ends pinned, as numpy.geomspace
         }
     }
 

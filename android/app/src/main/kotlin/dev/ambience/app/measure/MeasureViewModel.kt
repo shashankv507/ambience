@@ -4,7 +4,12 @@ import android.app.Application
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.ambience.acoustics.core.Regions
 import dev.ambience.acoustics.io.Wav
+import dev.ambience.acoustics.measure.Noise
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.pow
 import dev.ambience.acoustics.response.PowerAverage
 import dev.ambience.acoustics.session.Measurement
 import dev.ambience.acoustics.session.MeasurementSession
@@ -52,7 +57,9 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(MeasureUi(outputName = device.name, micDescription = describeMic()))
     val ui: StateFlow<MeasureUi> = _ui
 
-    fun checkLevel() = run("Playing a short test sweep…") {
+    fun checkLevel() = run("Listening to the room (4 s, stay quiet)…") {
+        captureNoise()
+        _ui.update { it.copy(busy = "Playing a short test sweep…") }
         val rec = sweep(Sweeps.LEVEL_CHECK.signal(), Sweeps.LEVEL_CHECK.fs, bypass = true)
         val m = withContext(Dispatchers.Default) {
             MeasurementSession(SessionConfig(excitation = Sweeps.LEVEL_CHECK)).process(rec.samples, rec.fs)
@@ -153,6 +160,23 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
             graph.setOverride(null)
             _ui.update { it.copy(input = null) }
         }
+    }
+
+    /** Records [Sweeps.NOISE_S] of silence through the same path as the sweeps and profiles it per region. */
+    private suspend fun captureNoise() {
+        val fs = Sweeps.MEASUREMENT.fs
+        val rec = sweep(DoubleArray((Sweeps.NOISE_S * fs).toInt()), fs, bypass = true)
+        val skip = (0.5 * fs).toInt() // output start-up transients
+        val prof = withContext(Dispatchers.Default) { session.setNoise(rec.samples.copyOfRange(skip, rec.samples.size), fs) }
+        val regions = Regions.DEFAULT.map { r ->
+            val sum = prof.bandsHz.indices.filter { prof.bandsHz[it] >= r.fLo && prof.bandsHz[it] < r.fHi }
+                .sumOf { 10.0.pow(prof.bandLevelDb[it] / 10) }
+            r.name to 10 * log10(max(sum, 1e-30))
+        }
+        val bursty = prof.bandsHz.indices.filter { prof.stationarityDb[it] > Noise.BURSTY_DB }.map { prof.bandsHz[it] }
+        save(rec, "Room noise")
+        android.util.Log.i("Ambience", "noise: regions=$regions bursty=$bursty")
+        _ui.update { it.copy(noise = NoiseSummary(regions, bursty, prof.durationS)) }
     }
 
     private suspend fun ensureEngineAttached() {

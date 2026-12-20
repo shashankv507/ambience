@@ -2,6 +2,7 @@ package dev.ambience.acoustics.measure
 
 import dev.ambience.acoustics.core.ImpulseResponse
 import dev.ambience.acoustics.math.Fft
+import dev.ambience.acoustics.math.Signal
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -75,6 +76,33 @@ data class LogSweep(
     fun harmonicOffsetS(k: Int) = rate * ln(k.toDouble())
 
     /** Raw circular deconvolution of [recording] by the sweep body. */
+    /** |G(f)|² of the deconvolution filter for a recording of this length (noise PSD gain; Python `noise_gain`). */
+    fun noiseGain(freqs: DoubleArray, recordingLength: Int): DoubleArray {
+        val x = sweep()
+        val n = Fft.nextFastLen(recordingLength + x.size)
+        val (xr, xi) = Fft.rfft(x, n)
+        val power = DoubleArray(xr.size) { xr[it] * xr[it] + xi[it] * xi[it] }
+        val pmax = power.max()
+        val bins = DoubleArray(xr.size) { it * fs.toDouble() / n }
+        val g2 = DoubleArray(xr.size) { val d = power[it] + regularisation(bins[it]) * pmax; power[it] / (d * d) }
+        return DoubleArray(freqs.size) { Signal.interp(freqs[it], bins, g2) }
+    }
+
+    /** Recording minus sweep ⊛ IR while the sweep plays (Python `residual`): the noise that landed in the measurement. */
+    fun residual(recording: DoubleArray, ir: ImpulseResponse, guardS: Double = 0.2): DoubleArray {
+        val start = (ir.sourcePeakIndex ?: ir.peakIndex) - ir.peakIndex
+        val h = DoubleArray(max(start, 0) + ir.samples.size).also { ir.samples.copyInto(it, max(start, 0)) }
+        val x = sweep()
+        val n = Fft.nextFastLen(x.size + h.size - 1)
+        val (ar, ai) = Fft.rfft(x, n); val (br, bi) = Fft.rfft(h, n)
+        val yhat = Fft.irfft(DoubleArray(ar.size) { ar[it] * br[it] - ai[it] * bi[it] }, DoubleArray(ar.size) { ar[it] * bi[it] + ai[it] * br[it] }, n)
+        val a = ((preSilenceS + (ir.delayS ?: 0.0)) * fs).roundToInt()
+        val lo = min(a + (guardS * fs).toInt(), recording.size)
+        val hi = min(a + (durationS * fs).roundToInt(), recording.size)
+        val conv = x.size + h.size - 1
+        return DoubleArray(max(hi - lo, 0)) { val i = lo + it; recording[i] - (if (i < conv) yhat[i] else 0.0) }
+    }
+
     fun deconvolve(recording: DoubleArray): DoubleArray {
         val x = sweep()
         val n = Fft.nextFastLen(recording.size + x.size)

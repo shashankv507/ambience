@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import numpy as np
-from scipy import fft
+from scipy import fft, signal
 
 from ..core.types import ImpulseResponse
 from .excitation import EXCITATIONS
@@ -73,6 +73,32 @@ class LogSweep:
         power = np.abs(X) ** 2
         reg = _regularisation(f, self.f_start, self.f_end) * power.max()
         return fft.irfft(Y * np.conj(X) / (power + reg), n)
+
+    def noise_gain(self, freqs: np.ndarray, recording_length: int) -> np.ndarray:
+        """|G(f)|² of the deconvolution filter used by :meth:`deconvolve` for a recording of this length:
+        stationary noise of one-sided PSD S(f) comes out of deconvolution with PSD S(f)·|G(f)|²."""
+        x = self.sweep()
+        n = fft.next_fast_len(recording_length + x.size, real=True)
+        X = fft.rfft(x, n)
+        f = fft.rfftfreq(n, 1 / self.fs)
+        power = np.abs(X) ** 2
+        g2 = power / (power + _regularisation(f, self.f_start, self.f_end) * power.max()) ** 2
+        return np.interp(np.asarray(freqs, float), f, g2)
+
+    def residual(self, recording: np.ndarray, ir: ImpulseResponse, guard_s: float = 0.2) -> np.ndarray:
+        """What the linear model does not explain while the sweep plays: recording minus sweep ⊛ IR,
+        from ``guard_s`` after the arrival to the sweep's end. It holds the noise (and distortion) that
+        actually landed in the measurement, unlike leading silence, which can miss bursts or catch
+        start-up transients. Insensitive to the slow clock drift of Bluetooth links."""
+        y = np.asarray(recording, float)
+        start = int(ir.meta.get("source_peak_index", ir.peak_index)) - ir.peak_index
+        h = np.concatenate([np.zeros(max(start, 0)), ir.samples])
+        yhat = signal.fftconvolve(self.sweep(), h)[: y.size]
+        yhat = np.concatenate([yhat, np.zeros(y.size - yhat.size)])
+        a = int(round((self.pre_silence_s + (ir.delay_s or 0.0)) * self.fs))
+        lo = min(a + int(guard_s * self.fs), y.size)
+        hi = min(a + int(round(self.duration_s * self.fs)), y.size)
+        return (y - yhat)[lo:hi]
 
     def extract_ir(self, recording: np.ndarray, ir_length_s: float = 1.0, pre_peak_s: float = 0.01) -> ImpulseResponse:
         h = self.deconvolve(recording)

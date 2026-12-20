@@ -15,6 +15,7 @@ import dev.ambience.acoustics.io.Wav
 import dev.ambience.acoustics.math.Peaks
 import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.Quality
+import dev.ambience.acoustics.measure.Noise
 import dev.ambience.acoustics.measure.SweepSequence
 import dev.ambience.acoustics.response.FractionalOctave
 import dev.ambience.acoustics.response.Mean
@@ -97,6 +98,53 @@ class MeasurementGoldenTest {
             assertEquals("band $k", v.jsonPrimitive.double, m.quality.bandSnrDb.entries.first { it.key.toDouble() == k.toDouble() }.value, 1e-6)
         }
         assertEquals(q.list("issues").size, m.quality.issues.size)
+    }
+
+    @Test fun noiseProfileGainAndResidual() {
+        val n = g.obj("noise")
+        val rec = recordings[0]
+        val quiet = rec.copyOf(n.int("length"))
+        val prof = Noise.profile(quiet, sweep.fs, freqs)
+        assertClose(n.arr("psd").map { 10 * kotlin.math.log10(it) }.toDoubleArray(), prof.psdDb, 1e-6, "noise psd")
+        assertClose(n.arr("band_level_db"), prof.bandLevelDb, 1e-6, "band levels")
+        assertClose(n.arr("stationarity_db"), prof.stationarityDb, 1e-6, "stationarity")
+        val gain = sweep.noiseGain(freqs, rec.size)
+        assertClose(n.arr("noise_gain").map { 10 * kotlin.math.log10(it) }.toDoubleArray(), gain.map { 10 * kotlin.math.log10(it) }.toDoubleArray(), 1e-6, "noise gain")
+        val r = sweep.residual(rec, sweep.extractIr(rec, 1.0))
+        assertEquals(n.int("residual_length"), r.size)
+        val rms = kotlin.math.sqrt(r.sumOf { it * it } / r.size)
+        assertEquals(n.num("residual_rms"), rms, 1e-3 * n.num("residual_rms"))
+    }
+
+    @Test fun uncertaintyAndRegions() {
+        val s = session()
+        g.list("positions").forEachIndexed { i, pj ->
+            val p = pj.jsonObject
+            val m = s.measurements[i]
+            assertClose(p.arr("noise_floor_db"), m.noiseFloorDb!!, 1e-3, "floor $i")
+            assertClose(p.arr("t_eff_s"), m.tEffS!!, 1e-12, "t_eff $i")
+            assertClose(p.arr("uncertainty_6"), m.uncertaintyDb(6.0)!!, 1e-6, "uncertainty $i")
+            checkRegions(p.list("regions"), m.quality.regions)
+        }
+        val gs = g.obj("sequence")
+        val seq = Documents.json.decodeFromJsonElement(SweepSequence.serializer(), gs.getValue("params"))
+        val rec = Wav.read(File(dir, "measurement/" + gs.getValue("wav").jsonPrimitive.content).readBytes()).samples
+        val m = MeasurementSession(SessionConfig(excitation = sweep)).processSequence(rec, sweep.fs, seq)
+        assertClose(gs.arr("noise_floor_db"), m.noiseFloorDb!!, 1e-3, "sequence floor")
+        assertClose(gs.arr("uncertainty_12"), m.uncertaintyDb(12.0)!!, 1e-6, "sequence uncertainty")
+        checkRegions(gs.list("regions"), m.quality.regions)
+    }
+
+    private fun checkRegions(want: JsonArray, got: List<dev.ambience.acoustics.measure.RegionQuality>) {
+        assertEquals(want.size, got.size)
+        want.forEachIndexed { i, w ->
+            val o = w.jsonObject
+            assertEquals(o.getValue("name").jsonPrimitive.content, got[i].name)
+            assertEquals(o.num("snr_db"), got[i].snrDb, 1e-3)
+            assertEquals(o.num("uncertainty_db"), got[i].uncertaintyDb, 1e-6 + 1e-3 * got[i].uncertaintyDb)
+            val rep = o.getValue("repeat_db").jsonPrimitive.doubleOrNull
+            if (rep == null) assertEquals(null, got[i].repeatDb) else assertEquals(rep, got[i].repeatDb!!, 1e-6 + 1e-3 * rep)
+        }
     }
 
     @Test fun responsesAndAverage() {

@@ -25,6 +25,25 @@ class QualityThresholds:
 
 
 @dataclass(frozen=True)
+class RegionQuality:
+    name: str
+    f_lo: float
+    f_hi: float
+    fraction: float
+    snr_db: float               # median smoothed SNR in the region (single sweep)
+    uncertainty_db: float       # RMS uncertainty of the (averaged) measurement at the region's resolution
+    repeat_db: float | None     # RMS sweep-to-sweep std at that resolution (None for one sweep)
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(self.__dict__)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "RegionQuality":
+        return cls(d["name"], float(d["f_lo"]), float(d["f_hi"]), float(d["fraction"]), float(d["snr_db"]),
+                   float(d["uncertainty_db"]), None if d.get("repeat_db") is None else float(d["repeat_db"]))
+
+
+@dataclass(frozen=True)
 class QualityReport:
     peak_dbfs: float
     clip_fraction: float
@@ -34,6 +53,7 @@ class QualityReport:
     issues: tuple[str, ...] = ()
     sweeps: int = 1                       # sweeps averaged into this measurement
     repeat_rms_db: float | None = None    # spread between those sweeps (None for one sweep)
+    regions: tuple["RegionQuality", ...] = ()  # per-region SNR / uncertainty / repeat spread (PLAN_002)
 
     @property
     def ok(self) -> bool:
@@ -43,6 +63,7 @@ class QualityReport:
         d = asdict(self)
         d["band_snr_db"] = {str(k): v for k, v in self.band_snr_db.items()}
         d["issues"] = list(self.issues)
+        d["regions"] = [r.to_dict() for r in self.regions]
         return d
 
     @classmethod
@@ -51,6 +72,7 @@ class QualityReport:
             d["peak_dbfs"], d["clip_fraction"], d["ir_snr_db"],
             {float(k): v for k, v in d.get("band_snr_db", {}).items()},
             d.get("delay_s"), tuple(d.get("issues", ())), int(d.get("sweeps", 1)), d.get("repeat_rms_db"),
+            tuple(RegionQuality.from_dict(r) for r in d.get("regions", ())),
         )
 
 

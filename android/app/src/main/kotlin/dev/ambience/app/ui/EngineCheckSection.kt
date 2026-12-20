@@ -61,6 +61,9 @@ internal fun EngineCheckSection(outputName: String) {
                     "Measurement noise (two EQ-off runs): ${"%.2f".format(ui.repeatabilityDb ?: 0.0)} dB.",
                 style = small,
             )
+            if (ui.repeatabilityByRegion.isNotEmpty()) Text(
+                "EQ-off runs differ by: " + ui.repeatabilityByRegion.joinToString(" · ") { (r, v) -> "${regionLabel(r)} ${"%.1f".format(v)} dB" },
+                style = small)
             ui.savedTo?.let { Text("Saved: $it", style = MaterialTheme.typography.labelSmall) }
         }
     }

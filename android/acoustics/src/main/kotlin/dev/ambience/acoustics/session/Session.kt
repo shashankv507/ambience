@@ -14,10 +14,13 @@ import dev.ambience.acoustics.fit.PeqFitter
 import dev.ambience.acoustics.fit.TonalSettings
 import dev.ambience.acoustics.fit.Tonal
 import dev.ambience.acoustics.measure.LogSweep
+import dev.ambience.acoustics.measure.Noise
+import dev.ambience.acoustics.measure.NoiseProfile
 import dev.ambience.acoustics.measure.Quality
 import dev.ambience.acoustics.measure.QualityReport
 import dev.ambience.acoustics.measure.QualityThresholds
 import dev.ambience.acoustics.measure.SweepSequence
+import dev.ambience.acoustics.measure.Uncertainty
 import dev.ambience.acoustics.response.Averager
 import dev.ambience.acoustics.response.FractionalOctave
 import dev.ambience.acoustics.response.MicCalibration
@@ -35,6 +38,7 @@ import dev.ambience.dsp.Grid
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import kotlin.math.log10
+import kotlin.math.pow
 
 data class SessionConfig(
     val excitation: LogSweep = LogSweep(),
@@ -47,7 +51,27 @@ data class SessionConfig(
     val analysis: AnalysisSettings = AnalysisSettings(),
 )
 
-class Measurement(val label: String, val ir: ImpulseResponse, val response: FrequencyResponse, val quality: QualityReport)
+class Measurement(
+    val label: String,
+    val ir: ImpulseResponse,
+    val response: FrequencyResponse,
+    val quality: QualityReport,
+    /** Expected single-sweep noise magnitude on the response grid (ADR_010). */
+    val noiseFloorDb: DoubleArray? = null,
+    val tEffS: DoubleArray? = null,
+    /** Per-sweep magnitudes when repeated sweeps were averaged. */
+    val sweepsDb: List<DoubleArray>? = null,
+    val nAvg: Int = 1,
+) {
+    /** 1-σ uncertainty of the 1/fraction-octave-smoothed response (null without a noise model). */
+    fun uncertaintyDb(fraction: Double): DoubleArray? {
+        val floor = noiseFloorDb ?: return null
+        val t = tEffS ?: return null
+        return Uncertainty.uncertaintyDb(response.freqs, response.db, floor, t, fraction, nAvg, sweepsDb)
+    }
+}
+
+private class NoiseModel(val floorDb: DoubleArray, val tEffS: DoubleArray, val sweepsDb: List<DoubleArray>?, val nAvg: Int)
 
 /** Tighten [base] with what analysis learned: speaker limit, modal range, protected nulls. */
 fun deriveConstraints(report: AnalysisReport, base: FitConstraints = FitConstraints()): FitConstraints {
@@ -78,9 +102,43 @@ class MeasurementSession(
         val rec = DoubleArray(recording.size) { recording[it] - mean }
         val ir = ex.extractIr(rec, config.irLengthS)
         val quality = Quality.assess(rec, ir, ex.fs, ex.preSilenceS, config.thresholds, sweep = ex)
-        var resp = Spectrum.irToResponse(ir, freqs, config.window)
-        calibration?.let { resp = it.apply(resp) }
-        return Measurement(label, ir, resp, quality)
+        return finish(label, ir, Spectrum.irToResponse(ir, freqs, config.window), quality, noiseModel(ex, listOf(rec), listOf(ir), null))
+    }
+
+    /** Profile a few seconds of room silence captured before measuring (reported; P4 plans sweeps from it). */
+    var noise: NoiseProfile? = null
+        private set
+
+    fun setNoise(recording: DoubleArray, fs: Int): NoiseProfile {
+        require(fs == config.excitation.fs) { "recording rate $fs Hz differs from sweep rate ${config.excitation.fs} Hz" }
+        return Noise.profile(recording, fs, freqs, config.grid.pointsPerOctave).also { noise = it }
+    }
+
+    private fun noiseModel(sweep: LogSweep, recs: List<DoubleArray>, irs: List<ImpulseResponse>, sweepsDb: List<DoubleArray>?): NoiseModel {
+        val energy = Uncertainty.windowEnergy(config.window as? TimeWindow ?: TimeWindow(), irs[0], freqs)
+        val sum = DoubleArray(freqs.size)
+        recs.indices.forEach { i ->
+            val prof = Noise.profile(sweep.residual(recs[i], irs[i]), sweep.fs, freqs, config.grid.pointsPerOctave)
+            val fl = Uncertainty.noiseFloorDb(prof, sweep, recs[i].size, energy, freqs)
+            for (j in sum.indices) sum[j] += 10.0.pow(fl[j] / 10)
+        }
+        val floor = DoubleArray(freqs.size) { 10 * log10(sum[it] / recs.size) }
+        return NoiseModel(floor, energy.tEffS, sweepsDb?.takeIf { it.size > 1 }, irs.size)
+    }
+
+    private fun finish(label: String, ir: ImpulseResponse, response: FrequencyResponse, quality: QualityReport, noise: NoiseModel): Measurement {
+        val regions = Uncertainty.regionQuality(freqs, response.db, noise.floorDb, noise.tEffS, noise.nAvg, noise.sweepsDb)
+        var resp = response
+        var floor = noise.floorDb
+        var sweeps = noise.sweepsDb
+        calibration?.let { cal ->
+            val calibrated = cal.apply(resp)
+            val shift = DoubleArray(freqs.size) { calibrated.db[it] - resp.db[it] }
+            resp = calibrated
+            floor = DoubleArray(freqs.size) { floor[it] + shift[it] }
+            sweeps = sweeps?.map { s -> DoubleArray(s.size) { s[it] + shift[it] } }
+        }
+        return Measurement(label, ir, resp, quality.copy(regions = regions), floor, noise.tEffS, sweeps, noise.nAvg)
     }
 
     /**
@@ -107,9 +165,8 @@ class MeasurementSession(
         val snr = if (avgIr != null) Quality.irSnrDb(avgIr) else qs.map { it.irSnrDb }.average()
         val issues = Quality.issues(pk, clip, snr, bands.mapKeys { it.key.toDouble() }, config.thresholds, repeatRmsDb = spread)
         val quality = QualityReport(pk, clip, snr, bands, ir.delayS, issues, irs.size, spread)
-        var resp = if (avgIr != null) Spectrum.irToResponse(avgIr, freqs, config.window) else PowerAverage.combine(perSweep)
-        calibration?.let { resp = it.apply(resp) }
-        return Measurement(label, ir, resp, quality)
+        val resp = if (avgIr != null) Spectrum.irToResponse(avgIr, freqs, config.window) else PowerAverage.combine(perSweep)
+        return finish(label, ir, resp, quality, noiseModel(sw, segs, irs, perSweep.map { it.db }))
     }
 
     fun add(m: Measurement): Measurement = m.also { _measurements += it }

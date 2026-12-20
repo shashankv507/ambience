@@ -25,6 +25,7 @@ from ambience_dsp.filters import HIGH_SHELF, PEAKING, FilterSet, FilterSpec
 from ambience_dsp.fitting import FitConstraints, PeqFitter, TonalSettings, fit_tone, tonal_constraints
 from ambience_dsp.io.wav import read_wav, write_wav
 from ambience_dsp.measurement import LogSweep, SweepSequence, assess
+from ambience_dsp.measurement.noise import noise_profile
 from ambience_dsp.response import FractionalOctave, PowerAverage, RoomEqSmoothing, TimeWindow, ir_to_response
 from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints, verify_tone
 from ambience_dsp.sim import SimMode, SimulatedRoom, simulate_recording
@@ -65,6 +66,8 @@ def main() -> None:
             "wav": path.name, "source_peak_index": ir.meta["source_peak_index"], "peak_index": ir.peak_index,
             "delay_s": ir.delay_s, "ir_head": ir.samples[:2400], "ir_length": ir.samples.size,
             "response_db": m.response.magnitude_db,
+            "noise_floor_db": m.noise_floor_db, "t_eff_s": m.t_eff_s, "uncertainty_6": m.uncertainty_db(6),
+            "regions": [r.to_dict() for r in m.quality.regions],
             "quality": {"peak_dbfs": q.peak_dbfs, "clip_fraction": q.clip_fraction, "ir_snr_db": q.ir_snr_db,
                         "band_snr_db": {str(k): v for k, v in q.band_snr_db.items()}, "issues": list(q.issues)},
         })
@@ -97,15 +100,28 @@ def main() -> None:
     sm = MeasurementSession(SessionConfig(excitation=SWEEP)).add_sequence(seq_rec, SWEEP.fs, seq)
     sq = sm.quality
 
+    # Noise profile of the first recording's leading silence, plus the sweep's noise gain and residual.
+    rec0, _ = read_wav(out / "measurement" / "pos0.wav")
+    ir_0 = SWEEP.extract_ir(rec0, 1.0)
+    quiet = rec0[: int((SWEEP.pre_silence_s + ir_0.delay_s) * SWEEP.fs) - int(0.05 * SWEEP.fs)]
+    prof = noise_profile(quiet, SWEEP.fs, freqs)
+    resid = SWEEP.residual(rec0, ir_0)
+    noise_case = {"length": quiet.size, "psd": prof.psd, "band_level_db": prof.band_level_db,
+                  "stationarity_db": prof.stationarity_db, "noise_gain": SWEEP.noise_gain(freqs, rec0.size),
+                  "residual_length": resid.size, "residual_head": resid[:2000], "residual_rms": float(np.sqrt(np.mean(resid**2)))}
+
     ir0 = session.measurements[0].ir
     rng = np.random.default_rng(3)
     data = {
         "sweep": {"params": SWEEP.to_dict(), "body_head": SWEEP.sweep()[:2000], "body_length": SWEEP.sweep().size,
                   "signal_length": SWEEP.signal().size},
         "delay_s": DELAY_S,
+        "noise": noise_case,
         "sequence": {"params": seq.to_dict(), "wav": seq_path.name, "signal_length": seq.signal().size,
                      "segment_lengths": [x.size for x in seq.segments(seq_rec)], "response_db": sm.response.magnitude_db,
                      "ir_head": sm.ir.samples[:2400], "peak_index": sm.ir.peak_index, "delay_s": sm.ir.delay_s,
+                     "noise_floor_db": sm.noise_floor_db, "uncertainty_12": sm.uncertainty_db(12),
+                     "regions": [r.to_dict() for r in sq.regions],
                      "quality": {"peak_dbfs": sq.peak_dbfs, "ir_snr_db": sq.ir_snr_db, "sweeps": sq.sweeps,
                                  "repeat_rms_db": sq.repeat_rms_db, "issues": list(sq.issues),
                                  "band_snr_db": {str(k): v for k, v in sq.band_snr_db.items()}}},

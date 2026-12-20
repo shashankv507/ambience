@@ -5,7 +5,9 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ambience.acoustics.core.FrequencyResponse
+import dev.ambience.acoustics.core.Regions
 import dev.ambience.acoustics.io.Wav
+import dev.ambience.acoustics.response.FractionalOctave
 import dev.ambience.acoustics.session.EngineCheck
 import dev.ambience.acoustics.session.EngineCheckResult
 import dev.ambience.acoustics.session.MeasurementSession
@@ -33,6 +35,8 @@ data class EngineCheckUi(
     val result: EngineCheckResult? = null,
     /** RMS difference between the two bypassed sweeps: the measurement's own noise floor. */
     val repeatabilityDb: Double? = null,
+    /** Same, per region at each region's smoothing (PLAN_002): what the check can resolve in each range. */
+    val repeatabilityByRegion: List<Pair<String, Double>> = emptyList(),
     val savedTo: String? = null,
     val error: String? = null,
 )
@@ -64,10 +68,11 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _ui.update { it.copy(busy = "Analysing…") }
                 val (result, rep) = withContext(Dispatchers.Default) { analyze(a, b, c, test) }
+                val byRegion = withContext(Dispatchers.Default) { regionRepeatability(a, c) }
                 val dir = save(listOf(a, b, c), result, rep, graph.engine.status.value.frameMs)
                 val frame = graph.engine.status.value.frameMs
-                Log.i("Ambience", "engine check: frame=${frame}ms source=${a.source} ${result.verdict} rms=${result.rmsDb} fit=${result.fitRmsDb} repeat=$rep")
-                _ui.value = EngineCheckUi(result = result, repeatabilityDb = rep, savedTo = dir)
+                Log.i("Ambience", "engine check: frame=${frame}ms source=${a.source} ${result.verdict} rms=${result.rmsDb} fit=${result.fitRmsDb} repeat=$rep regions=$byRegion")
+                _ui.value = EngineCheckUi(result = result, repeatabilityDb = rep, repeatabilityByRegion = byRegion, savedTo = dir)
             } catch (e: Exception) {
                 _ui.value = EngineCheckUi(error = e.message ?: e.javaClass.simpleName)
             }
@@ -86,6 +91,23 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
         val mean = d.average()
         val rep = sqrt(d.sumOf { (it - mean) * (it - mean) } / d.size)
         return EngineCheck.analyze(bypass, rb, test) to rep
+    }
+
+    /** RMS difference of the two EQ-off runs per region, smoothed at the region's resolution, level-aligned over 200 Hz–5 kHz. */
+    private fun regionRepeatability(a: Recording, c: Recording): List<Pair<String, Double>> {
+        fun response(r: Recording) = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT))
+            .processSequence(r.samples, r.fs, Sweeps.MEASUREMENT_SEQUENCE).response
+        val ra = response(a); val rc = response(c).interpolate(ra.freqs)
+        val f = ra.freqs
+        return Regions.DEFAULT.map { reg ->
+            val sa = FractionalOctave(reg.fraction).apply(ra).db
+            val sc = FractionalOctave(reg.fraction).apply(rc).db
+            val d = DoubleArray(f.size) { sa[it] - sc[it] }
+            val mid = f.indices.filter { f[it] in 200.0..5000.0 }.map { d[it] }.sorted()
+            val off = mid[mid.size / 2]
+            val idx = f.indices.filter { f[it] >= reg.fLo && f[it] < reg.fHi }
+            reg.name to sqrt(idx.sumOf { (d[it] - off) * (d[it] - off) } / idx.size)
+        }
     }
 
     private suspend fun sweep(label: String, config: BandEqConfig): Recording {

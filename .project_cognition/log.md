@@ -75,3 +75,9 @@ Append entries; do not edit or remove past entries.
 ## 2026-12-21
 - Created PLAN_002: Measurement v2. Noise profiling, per-frequency uncertainty, region-aware analysis, smart sweep, alternative excitations (pink, multitone, music-like) gated by evidence. Decisions: music source is Claude's pick (procedurally generated music-like excitation, plus optional user files; no bundled copyrighted tracks). Music-as-reference is adopted only if the data shows it is worth the longer time; otherwise the smart sweep is the default.
 - Superseded PLAN_001 (platform delivered; remaining M3/M4 items carried forward in PLAN_002).
+
+## 2026-12-21 — PLAN_002 P1: noise profile and uncertainty (ADR_010)
+- Built the per-frequency uncertainty model (analytic noise floor through deconvolution and window, validated against Monte Carlo; grid-capped cell count; residual-based noise), with regions, Kotlin port and goldens. The app captures room noise and shows accuracy per region.
+- Answer to the user's question about noise, from the saved device recordings: steady noise predicts 0.01–0.15 dB of variation from 63 Hz to 8 kHz, against 0.7–2.2 dB observed (1.3 of 4.1 dB at 31 Hz). The in-sweep residuals agree, so the variation between playbacks is the chain changing, not noise.
+- Two lessons: (1) a script bug (rebuilding from signal() instead of the sweep body) briefly made the residual look like it explained everything. Simulation with known truth caught it. (2) Kotlin's grid start was 19.999999999999996, not 20 (numpy pins both ends), which shifted a region median. Fixed in `Grid`.
+- Next: P2 (use the uncertainty: weighted averaging and fitting, per-region verification, noise-relative thresholds). A short on-device check of the noise capture and region display is pending, for when the phone is connected.

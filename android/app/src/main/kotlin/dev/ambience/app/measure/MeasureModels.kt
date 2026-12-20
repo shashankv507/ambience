@@ -27,6 +27,9 @@ data class LevelResult(
 
 data class Curve(val freqs: DoubleArray, val db: DoubleArray)
 
+/** Room noise before measuring (PLAN_002 P1): level per region and 1/3-octave bands that came and went. */
+data class NoiseSummary(val regionLevelDbfs: List<Pair<String, Double>>, val burstyBandsHz: List<Double>, val durationS: Double)
+
 data class PositionResult(val label: String, val quality: QualityReport, val curve: Curve) {
     val ok get() = quality.ok
 }
@@ -82,6 +85,7 @@ data class MeasureUi(
     val busy: String? = null,
     val input: InputLevel? = null,
     val level: LevelResult? = null,
+    val noise: NoiseSummary? = null,
     val positions: List<PositionResult> = emptyList(),
     val result: ProfileResult? = null,
     val savedProfileId: String? = null,
@@ -98,5 +102,7 @@ object Sweeps {
     /** Warm-up + 2 sweeps in one playback (~19 s): Bluetooth start-up hits only the warm-up, and the pair is averaged. */
     val MEASUREMENT_SEQUENCE = SweepSequence(MEASUREMENT, repeats = 2)
     const val TAIL_S = 1.0
+    /** Room-noise capture before the level check. */
+    const val NOISE_S = 4.0
     const val RECOMMENDED_POSITIONS = 4
 }

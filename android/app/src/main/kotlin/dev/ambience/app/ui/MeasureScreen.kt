@@ -116,6 +116,7 @@ private fun LevelStep(vm: MeasureViewModel, ui: MeasureUi) {
         lvl.rangeNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
         val low = lvl.lowSnrDb?.let { s -> " · above noise from ${"%.0f".format(lvl.lowestBandHz)} Hz: ${"%.0f".format(s)} dB" } ?: ""
         Text("Peak ${"%.0f".format(lvl.peakDbfs)} dBFS$low", style = MaterialTheme.typography.bodySmall)
+        ui.noise?.let { n -> noiseLines(n).forEach { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
             OutlinedButton(vm::checkLevel, enabled = ui.busy == null) { Text("Test again") }
             Button({ vm.goTo(Step.POSITIONS) }, enabled = ui.busy == null && lvl.verdict != LevelVerdict.NO_SIGNAL && lvl.verdict != LevelVerdict.TOO_LOUD) {
@@ -153,6 +154,7 @@ private fun PositionsStep(vm: MeasureViewModel, ui: MeasureUi) {
                         val delay = p.quality.delayS?.let { " · delay ${"%.0f".format(it * 1000)} ms" } ?: ""
                         val repeat = p.quality.repeatRmsDb?.let { " · ${p.quality.sweeps} sweeps agree within ${"%.1f".format(it)} dB" } ?: ""
                         Text("SNR ${"%.0f".format(p.quality.irSnrDb)} dB$delay$repeat", style = MaterialTheme.typography.bodySmall)
+                        uncertaintyLine(p.quality.regions)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         p.quality.issues.forEach { Text(it, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall) }
                     }
                     TextButton({ vm.removePosition(p.label) }, enabled = ui.busy == null) { Text("Remove") }

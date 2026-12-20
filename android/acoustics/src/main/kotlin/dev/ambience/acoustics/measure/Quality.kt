@@ -21,6 +21,18 @@ data class QualityThresholds(
     val maxRepeatRmsDb: Double = 1.5,
 )
 
+/** Per-region quality (PLAN_002): median single-sweep SNR, uncertainty and repeat spread at the region's resolution. */
+@Serializable
+data class RegionQuality(
+    val name: String,
+    @SerialName("f_lo") val fLo: Double,
+    @SerialName("f_hi") val fHi: Double,
+    val fraction: Double,
+    @SerialName("snr_db") val snrDb: Double,
+    @SerialName("uncertainty_db") val uncertaintyDb: Double,
+    @SerialName("repeat_db") val repeatDb: Double? = null,
+)
+
 @Serializable
 data class QualityReport(
     @SerialName("peak_dbfs") val peakDbfs: Double,
@@ -31,6 +43,7 @@ data class QualityReport(
     val issues: List<String> = emptyList(),
     val sweeps: Int = 1,
     @SerialName("repeat_rms_db") val repeatRmsDb: Double? = null,
+    val regions: List<RegionQuality> = emptyList(),
 ) {
     val ok: Boolean get() = issues.isEmpty()
 }
