@@ -59,3 +59,8 @@ Append entries; do not edit or remove past entries.
 - Key finding: at Android's default 10 ms frame, DynamicsProcessing's frequency resolution smears bass cuts upward (a −9 dB block at 45–90 Hz reached −12 dB at 103 Hz and −4 dB at 150 Hz). This is probably why boom correction felt weak. `setPreferredFrameDuration(80)` fixes it at a cost of about 85 ms of extra delay. Default changed to 80 ms (ADR_008 results).
 - The measurement chain itself repeats to only 1–2 dB per band. The mic is VOICE_RECOGNITION on the bottom mic (no UNPROCESSED on the S25). The first sweep after attach has longer Bluetooth delay (+250 ms) and larger deviations. Needs a warm-up sweep and averaging (item 2.3).
 - Automation lessons: `uiautomator dump` fails while a progress spinner animates, and Compose layout shifts after results arrive, so fixed-coordinate taps are fragile. Group results by what was recorded (`frame_ms` in result.txt), not by what the script intended.
+
+## 2026-12-20 — Repeated sweeps (review item 2.3a)
+- Built `SweepSequence` (warm-up + N sweeps in one playback, coherent IR average, repeat spread in quality), Python + Kotlin + goldens (ADR_009). Wired into positions, verification and the engine check.
+- Gotcha found in the tests: segment slicing must include the recording tail. The app records 1 s past playback; the test simulations initially didn't, which made the last segment look cleaner than the others.
+- Not yet validated on the device: the phone was locked when the build was ready. Next: engine check with sequences (expect EQ-off repeatability well under the earlier 3.5–5 dB), then a room re-measure at the 80 ms frame.
