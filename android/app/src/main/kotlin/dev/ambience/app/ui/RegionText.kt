@@ -1,5 +1,6 @@
 package dev.ambience.app.ui
 
+import dev.ambience.acoustics.measure.QualityReport
 import dev.ambience.acoustics.measure.RegionQuality
 import dev.ambience.app.measure.NoiseSummary
 import dev.ambience.app.measure.RegionCheck
@@ -30,6 +31,14 @@ internal fun regionCheckLine(r: RegionCheck): String {
     }
     return "${regionLabel(r.name)}: $what ${"%.1f".format(r.beforeDb)} → ${"%.1f".format(r.afterDb)} dB " +
         "(±${fmtSmall(2 * r.uncertaintyDb)}), $verdict"
+}
+
+/** "Bluetooth clock drift 0.21 % corrected": the recorder and player clocks differ (ADR_012). */
+internal fun driftLine(q: QualityReport): String? {
+    val ppm = q.driftPpm ?: return null
+    val method = q.driftMethod ?: return null
+    val how = if (method == "sequence") "from sweep timing" else "from the sweep's arrival pattern"
+    return "Clock drift ${"%.2f".format(ppm / 1e4)} % corrected ($how)"
 }
 
 private fun fmtSmall(v: Double) = if (v < 0.05) "<0.1" else "%.1f".format(v)

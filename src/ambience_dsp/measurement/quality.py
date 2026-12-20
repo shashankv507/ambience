@@ -56,6 +56,8 @@ class QualityReport:
     sweeps: int = 1                       # sweeps averaged into this measurement
     repeat_rms_db: float | None = None    # spread between those sweeps (None for one sweep)
     regions: tuple["RegionQuality", ...] = ()  # per-region SNR / uncertainty / repeat spread (PLAN_002)
+    drift_ppm: float | None = None        # measured recorder clock drift (ADR_012); None when not estimated
+    drift_method: str | None = None       # "sequence" (sweep-to-sweep arrival) or "bands"; None when not applied
 
     @property
     def ok(self) -> bool:
@@ -75,6 +77,7 @@ class QualityReport:
             {float(k): v for k, v in d.get("band_snr_db", {}).items()},
             d.get("delay_s"), tuple(d.get("issues", ())), int(d.get("sweeps", 1)), d.get("repeat_rms_db"),
             tuple(RegionQuality.from_dict(r) for r in d.get("regions", ())),
+            d.get("drift_ppm"), d.get("drift_method"),
         )
 
 

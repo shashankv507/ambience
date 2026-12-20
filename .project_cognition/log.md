@@ -88,3 +88,10 @@ Append entries; do not edit or remove past entries.
 - Pitfall: the app verifies at one position. Comparing with the room average would credit position differences to the EQ, so `verify_regions` takes the same-position "before".
 - Side effect: in the e2e coloured-speaker test, small corrections (a +1.8 dB lift at 500 Hz, several ±2 dB room filters) are now skipped as inside the 4-position error bar. The tone-check bar went from 40 % to 30 % improvement.
 - Next: P3 (frequency-dependent window and region-aware analysis). Still pending on the device: install, a noise and accuracy display check, and the first per-region verification on the TD-17/Thump.
+
+## 2026-12-21 — PLAN_002 P3: clock drift, not windows (ADR_012)
+- Tested the planned frequency-dependent window on the 8 saved real-room engine-check runs before building it. Short windows made playback-to-playback agreement worse (0.4 → 2.2 dB at 250–500 Hz), and the window choice moved band levels by up to 6.5 dB. The simulator had said the opposite: it has almost no reverberant field and no drift.
+- Root cause: band arrival times in the real IRs moved linearly with when the sweep plays each band, i.e. recorder clock drift of 0.02–0.27 % per playback. Bass lands ~7 ms before the peak and the window lead-in clips it.
+- Built drift compensation (analytic stretched sweep + frequency relabel; band-arrival estimator; sweep-to-sweep estimator for sequences, which avoids the speaker's group-delay bias, ~150 ppm on the Thump). On the real runs: bass pair difference 1.99 → 0.72 dB, treble 2.57 → 1.69 dB.
+- FDW not adopted as default. The `RegionWindow` prototype stays in the scratchpad; to be revisited with P5 data.
+- Next: P4 smart sweep. On the device: install, check that the drift line appears (expect ~0.2 % on the TD-17), and rerun the engine check to confirm the repeatability gain live.

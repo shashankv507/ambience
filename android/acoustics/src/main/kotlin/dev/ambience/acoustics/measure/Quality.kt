@@ -46,6 +46,10 @@ data class QualityReport(
     val sweeps: Int = 1,
     @SerialName("repeat_rms_db") val repeatRmsDb: Double? = null,
     val regions: List<RegionQuality> = emptyList(),
+    /** Measured recorder clock drift (ADR_012); null when not estimated. */
+    @SerialName("drift_ppm") val driftPpm: Double? = null,
+    /** "sequence" or "bands" when compensation was applied, else null. */
+    @SerialName("drift_method") val driftMethod: String? = null,
 ) {
     val ok: Boolean get() = issues.isEmpty()
 }

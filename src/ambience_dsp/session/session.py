@@ -19,6 +19,7 @@ from ..measurement import (
     LogSweep, QualityReport, QualityThresholds, SweepSequence, assess, coherent_average, condition, ir_snr_db, quality_issues,
     repeat_spread_db,
 )
+from ..measurement.drift import MAX_DRIFT, DriftEstimate, estimate_drift, sequence_drift
 from ..measurement.quality import region_issues
 from ..measurement.noise import NoiseProfile, noise_profile
 from ..measurement.uncertainty import noise_floor_db, region_quality, regional, uncertainty_db, window_energy
@@ -28,6 +29,12 @@ from ..response import (
 )
 from ..targets import HouseCurve, RolloffTarget, TargetCurve, align
 from .profile import RoomProfile
+
+
+def _with_drift(q: QualityReport, dr: DriftEstimate | None) -> QualityReport:
+    if dr is None or dr.bands == 0:
+        return q
+    return replace(q, drift_ppm=dr.ppm, drift_method=dr.method if dr.applied else None)
 
 
 @dataclass(frozen=True)
@@ -40,6 +47,7 @@ class SessionConfig:
     ir_length_s: float = 1.0
     thresholds: QualityThresholds = field(default_factory=QualityThresholds)
     analysis: AnalysisSettings = field(default_factory=AnalysisSettings)
+    compensate_drift: bool = True  # estimate and remove recorder clock drift (ADR_012)
 
 
 @dataclass(frozen=True, eq=False)
@@ -104,10 +112,12 @@ class MeasurementSession:
                       channel: int | None = None) -> Measurement:
         ex = self.config.excitation
         rec = condition(recording, fs, ex.fs, channel)
-        ir = ex.extract_ir(rec, self.config.ir_length_s)
-        quality = assess(rec, ir, ex.fs, ex.pre_silence_s, self.config.thresholds, sweep=ex)
-        noise = self._noise_model(ex, [rec], [ir]) if isinstance(ex, LogSweep) else None
-        return self._add(ir, quality, label, noise=noise)
+        dr = estimate_drift(ex, rec, self.config.ir_length_s) if self.config.compensate_drift else None
+        sw = ex.stretched(dr.drift) if dr else ex
+        ir = sw.extract_ir(rec, self.config.ir_length_s)
+        quality = _with_drift(assess(rec, ir, sw.fs, sw.pre_silence_s, self.config.thresholds, sweep=sw), dr)
+        noise = self._noise_model(sw, [rec], [ir]) if isinstance(ex, LogSweep) else None
+        return self._add(ir, quality, label, noise=noise, drift=dr.drift if dr else 0.0)
 
     def add_sequence(self, recording: np.ndarray, fs: int, sequence: SweepSequence, label: str | None = None,
                      channel: int | None = None) -> Measurement:
@@ -116,12 +126,22 @@ class MeasurementSession:
         IRs are averaged coherently when their arrivals coincide (noise falls by 10·log10(N) dB);
         otherwise the per-sweep responses are power-averaged. Quality reports the spread between sweeps.
         """
-        sw = sequence.sweep
-        rec = condition(recording, fs, sw.fs, channel)
+        nominal = sequence.sweep
+        rec = condition(recording, fs, nominal.fs, channel)
         segs = sequence.segments(rec)
+        dr = None
+        if self.config.compensate_drift:
+            bands = estimate_drift(nominal, segs[0], self.config.ir_length_s)
+            # Peaks from roughly compensated (compact) IRs; their sweep-to-sweep slope is the whole drift.
+            rough = nominal.stretched(bands.measured if abs(bands.measured) <= MAX_DRIFT else 0.0)
+            dr = sequence_drift(nominal.signal().size, [rough.extract_ir(seg, self.config.ir_length_s) for seg in segs], bands)
+        drift = dr.drift if dr else 0.0
+        sw = nominal.stretched(drift)
+        if drift:
+            segs = sequence.segments(rec, drift)
         irs = [sw.extract_ir(seg, self.config.ir_length_s) for seg in segs]
         qs = [assess(seg, ir, sw.fs, sw.pre_silence_s, self.config.thresholds, sweep=sw) for seg, ir in zip(segs, irs)]
-        per_sweep = [ir_to_response(ir, self._freqs, self.config.window) for ir in irs]
+        per_sweep = [self._response(ir, drift) for ir in irs]
         spread = repeat_spread_db([FractionalOctave(12).apply(r) for r in per_sweep]) if len(irs) > 1 else None
         avg_ir = coherent_average(irs)
         gain = 10 * np.log10(len(irs)) if avg_ir is not None else 0.0
@@ -131,14 +151,14 @@ class MeasurementSession:
         clip = max(q.clip_fraction for q in qs)
         ir = avg_ir or irs[0]
         snr = ir_snr_db(ir) if avg_ir is not None else float(np.mean([q.ir_snr_db for q in qs]))
-        quality = QualityReport(pk, clip, snr, bands, ir.delay_s,
-                                quality_issues(pk, clip, snr, bands, self.config.thresholds),  # repeats: per region
-                                sweeps=len(irs), repeat_rms_db=spread)
+        quality = _with_drift(QualityReport(pk, clip, snr, bands, ir.delay_s,
+                                            quality_issues(pk, clip, snr, bands, self.config.thresholds),  # repeats: per region
+                                            sweeps=len(irs), repeat_rms_db=spread), dr)
         noise = self._noise_model(sw, segs, irs, np.array([r.magnitude_db for r in per_sweep]))
         if avg_ir is not None:
-            return self._add(avg_ir, quality, label, noise=noise)
+            return self._add(avg_ir, quality, label, noise=noise, drift=drift)
         resp = PowerAverage().combine(per_sweep)
-        return self._add(irs[0], quality, label, response=resp, noise=noise)
+        return self._add(irs[0], quality, label, response=resp, noise=noise, drift=drift)
 
     def add_impulse_response(self, ir: ImpulseResponse, label: str | None = None) -> Measurement:
         snr = ir_snr_db(ir)
@@ -163,9 +183,18 @@ class MeasurementSession:
         return _NoiseModel(floor, energy.t_eff_s, sweeps_db if sweeps_db is not None and len(sweeps_db) > 1 else None,
                            len(irs))
 
+    def _response(self, ir: ImpulseResponse, drift: float = 0.0) -> FrequencyResponse:
+        """IR → response on the session grid. A drift-compensated IR runs on the recorder's clock, where
+        every frequency reads (1 + drift) low: evaluate there and label with the true frequencies."""
+        if not drift:
+            return ir_to_response(ir, self._freqs, self.config.window)
+        r = ir_to_response(ir, self._freqs / (1 + drift), self.config.window)
+        return FrequencyResponse(self._freqs, r.magnitude_db, r.phase_rad, {**r.meta, "drift": drift})
+
     def _add(self, ir: ImpulseResponse, quality: QualityReport, label: str | None,
-             response: FrequencyResponse | None = None, noise: "_NoiseModel | None" = None) -> Measurement:
-        resp = response if response is not None else ir_to_response(ir, self._freqs, self.config.window)
+             response: FrequencyResponse | None = None, noise: "_NoiseModel | None" = None,
+             drift: float = 0.0) -> Measurement:
+        resp = response if response is not None else self._response(ir, drift)
         floor = sweeps = None
         if noise is not None:
             regions = region_quality(self._freqs, resp.magnitude_db, noise.floor_db, noise.t_eff_s, noise.n_avg,

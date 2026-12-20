@@ -48,14 +48,21 @@ class SweepSequence:
         parts = ([self.warmup.signal()] if self.warmup else []) + [self.sweep.signal()] * self.repeats
         return np.concatenate(parts)
 
-    def segments(self, recording: np.ndarray) -> list[np.ndarray]:
+    def segments(self, recording: np.ndarray, drift: float = 0.0) -> list[np.ndarray]:
         """One recording slice per measured sweep. Each slice runs a full slot plus the next
-        slot's leading silence, so a late arrival (Bluetooth) still has its tail."""
+        slot's leading silence, so a late arrival (Bluetooth) still has its tail.
+
+        ``drift``: slice on the recorder's stretched time axis (ADR_012), so every slice starts at the
+        same point of its sweep and the arrivals coincide."""
         rec = np.asarray(recording, float)
         start = self.warmup.signal().size if self.warmup else 0
         slot = self.sweep.signal().size
         extra = int(self.sweep.pre_silence_s * self.fs)
-        return [rec[start + i * slot: start + (i + 1) * slot + extra] for i in range(self.repeats)]
+        if drift == 0:
+            return [rec[start + i * slot: start + (i + 1) * slot + extra] for i in range(self.repeats)]
+        k = 1 + drift
+        return [rec[int(round((start + i * slot) * k)): int(round((start + (i + 1) * slot + extra) * k))]
+                for i in range(self.repeats)]
 
     def to_dict(self) -> dict[str, Any]:
         return {"sweep": self.sweep.to_dict(), "repeats": self.repeats, "warmup_s": self.warmup_s}

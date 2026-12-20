@@ -26,6 +26,7 @@ from ambience_dsp.filters import HIGH_SHELF, PEAKING, FilterSet, FilterSpec
 from ambience_dsp.fitting import FitConstraints, PeqFitter, TonalSettings, fit_tone, tonal_constraints
 from ambience_dsp.io.wav import read_wav, write_wav
 from ambience_dsp.measurement import LogSweep, SweepSequence, assess
+from ambience_dsp.measurement.drift import band_arrivals, estimate_drift, usable_bands
 from ambience_dsp.measurement.noise import noise_profile
 from ambience_dsp.response import FractionalOctave, PowerAverage, RoomEqSmoothing, TimeWindow, ir_to_response
 from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints, verify_regions, verify_tone
@@ -112,6 +113,30 @@ def main() -> None:
                   "stationarity_db": prof.stationarity_db, "noise_gain": SWEEP.noise_gain(freqs, rec0.size),
                   "residual_length": resid.size, "residual_head": resid[:2000], "residual_rms": float(np.sqrt(np.mean(resid**2)))}
 
+    # P3 (ADR_012): recorder clock drift, single sweep (band fit) and sequence (sweep-to-sweep).
+    d_path, ds_path = out / "measurement" / "drift_single.wav", out / "measurement" / "drift_sequence.wav"
+    write_wav(d_path, simulate_recording(ROOM, SWEEP.signal(), delay_s=DELAY_S, drift=0.002, noise_dbfs=-70, seed=12),
+              SWEEP.fs)
+    write_wav(ds_path, simulate_recording(ROOM, np.r_[seq.signal(), np.zeros(SWEEP.fs)], delay_s=DELAY_S, gain_db=-12,
+                                          drift=0.0015, noise_dbfs=-70, seed=13), SWEEP.fs)
+    d_rec, _ = read_wav(d_path)
+    ds_rec, _ = read_wav(ds_path)
+    d_est = estimate_drift(SWEEP, d_rec)
+    d_nominal_ir = SWEEP.extract_ir(d_rec, 1.0)
+    d_m = MeasurementSession(SessionConfig(excitation=SWEEP)).add_recording(d_rec, SWEEP.fs)
+    ds_m = MeasurementSession(SessionConfig(excitation=SWEEP)).add_sequence(ds_rec, SWEEP.fs, seq)
+    drift_case = {
+        "single": {"wav": d_path.name, "bands": usable_bands(SWEEP),
+                   "nominal_arrivals_s": band_arrivals(d_nominal_ir, usable_bands(SWEEP)),
+                   "measured": d_est.measured, "residual_s": d_est.residual_s, "applied": d_est.applied,
+                   "stretched_head": SWEEP.stretched(d_est.drift).sweep()[:2000],
+                   "response_db": d_m.response.magnitude_db, "drift_ppm": d_m.quality.drift_ppm,
+                   "method": d_m.quality.drift_method, "peak_index": d_m.ir.peak_index},
+        "sequence": {"wav": ds_path.name, "drift_ppm": ds_m.quality.drift_ppm, "method": ds_m.quality.drift_method,
+                     "segment_lengths": [x.size for x in seq.segments(ds_rec, ds_m.quality.drift_ppm * 1e-6)],
+                     "response_db": ds_m.response.magnitude_db, "ir_snr_db": ds_m.quality.ir_snr_db},
+    }
+
     # P2 (ADR_011): uncertainty-weighted averaging, gated fit, per-region verification.
     wrng = np.random.default_rng(21)
     w_mags = wrng.normal(0, 4, (3, freqs.size))
@@ -147,6 +172,7 @@ def main() -> None:
         "delay_s": DELAY_S,
         "noise": noise_case,
         "weighted": weighted_case,
+        "drift": drift_case,
         "sequence": {"params": seq.to_dict(), "wav": seq_path.name, "signal_length": seq.signal().size,
                      "segment_lengths": [x.size for x in seq.segments(seq_rec)], "response_db": sm.response.magnitude_db,
                      "ir_head": sm.ir.samples[:2400], "peak_index": sm.ir.peak_index, "delay_s": sm.ir.delay_s,

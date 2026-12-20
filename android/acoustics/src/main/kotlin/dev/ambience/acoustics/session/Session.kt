@@ -13,6 +13,8 @@ import dev.ambience.acoustics.fit.Fitter
 import dev.ambience.acoustics.fit.PeqFitter
 import dev.ambience.acoustics.fit.TonalSettings
 import dev.ambience.acoustics.fit.Tonal
+import dev.ambience.acoustics.measure.Drift
+import dev.ambience.acoustics.measure.DriftEstimate
 import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.Noise
 import dev.ambience.acoustics.measure.NoiseProfile
@@ -37,6 +39,7 @@ import dev.ambience.acoustics.target.Targets
 import dev.ambience.dsp.Grid
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.pow
 
@@ -49,7 +52,12 @@ data class SessionConfig(
     val irLengthS: Double = 1.0,
     val thresholds: QualityThresholds = QualityThresholds(),
     val analysis: AnalysisSettings = AnalysisSettings(),
+    /** Estimate and remove recorder clock drift (ADR_012). */
+    val compensateDrift: Boolean = true,
 )
+
+private fun QualityReport.withDrift(dr: DriftEstimate?): QualityReport =
+    if (dr == null || dr.bands == 0) this else copy(driftPpm = dr.ppm, driftMethod = if (dr.applied) dr.method else null)
 
 class Measurement(
     val label: String,
@@ -106,9 +114,11 @@ class MeasurementSession(
         require(fs == ex.fs) { "recording rate $fs Hz differs from sweep rate ${ex.fs} Hz" }
         val mean = recording.average()
         val rec = DoubleArray(recording.size) { recording[it] - mean }
-        val ir = ex.extractIr(rec, config.irLengthS)
-        val quality = Quality.assess(rec, ir, ex.fs, ex.preSilenceS, config.thresholds, sweep = ex)
-        return finish(label, ir, Spectrum.irToResponse(ir, freqs, config.window), quality, noiseModel(ex, listOf(rec), listOf(ir), null))
+        val dr = if (config.compensateDrift) Drift.estimate(ex, rec, config.irLengthS) else null
+        val sw = if (dr != null) ex.stretched(dr.drift) else ex
+        val ir = sw.extractIr(rec, config.irLengthS)
+        val quality = Quality.assess(rec, ir, sw.fs, sw.preSilenceS, config.thresholds, sweep = sw).withDrift(dr)
+        return finish(label, ir, response(ir, dr?.drift ?: 0.0), quality, noiseModel(sw, listOf(rec), listOf(ir), null))
     }
 
     /** Profile a few seconds of room silence captured before measuring (reported; P4 plans sweeps from it). */
@@ -154,14 +164,23 @@ class MeasurementSession(
      */
     fun processSequence(recording: DoubleArray, fs: Int, sequence: SweepSequence,
                         label: String = "Position ${_measurements.size + 1}"): Measurement {
-        val sw = sequence.sweep
-        require(fs == sw.fs) { "recording rate $fs Hz differs from sweep rate ${sw.fs} Hz" }
+        val nominal = sequence.sweep
+        require(fs == nominal.fs) { "recording rate $fs Hz differs from sweep rate ${nominal.fs} Hz" }
         val mean = recording.average()
         val rec = DoubleArray(recording.size) { recording[it] - mean }
-        val segs = sequence.segments(rec)
+        var segs = sequence.segments(rec)
+        val dr = if (config.compensateDrift) {
+            val bands = Drift.estimate(nominal, segs[0], config.irLengthS)
+            // Peaks from roughly compensated (compact) IRs; their sweep-to-sweep slope is the whole drift.
+            val rough = nominal.stretched(if (abs(bands.measured) <= Drift.MAX_DRIFT) bands.measured else 0.0)
+            Drift.sequence(nominal.signal().size, segs.map { rough.extractIr(it, config.irLengthS) }, bands)
+        } else null
+        val drift = dr?.drift ?: 0.0
+        val sw = nominal.stretched(drift)
+        if (drift != 0.0) segs = sequence.segments(rec, drift)
         val irs = segs.map { sw.extractIr(it, config.irLengthS) }
         val qs = segs.indices.map { Quality.assess(segs[it], irs[it], sw.fs, sw.preSilenceS, config.thresholds, sweep = sw) }
-        val perSweep = irs.map { Spectrum.irToResponse(it, freqs, config.window) }
+        val perSweep = irs.map { response(it, drift) }
         val spread = if (irs.size > 1) SweepSequence.repeatSpreadDb(perSweep.map { FractionalOctave(12.0).apply(it) }) else null
         val avgIr = SweepSequence.coherentAverage(irs)
         val gain = if (avgIr != null) 10 * log10(irs.size.toDouble()) else 0.0
@@ -171,9 +190,19 @@ class MeasurementSession(
         val ir = avgIr ?: irs[0]
         val snr = if (avgIr != null) Quality.irSnrDb(avgIr) else qs.map { it.irSnrDb }.average()
         val issues = Quality.issues(pk, clip, snr, bands.mapKeys { it.key.toDouble() }, config.thresholds)  // repeats: per region
-        val quality = QualityReport(pk, clip, snr, bands, ir.delayS, issues, irs.size, spread)
-        val resp = if (avgIr != null) Spectrum.irToResponse(avgIr, freqs, config.window) else PowerAverage.combine(perSweep)
+        val quality = QualityReport(pk, clip, snr, bands, ir.delayS, issues, irs.size, spread).withDrift(dr)
+        val resp = if (avgIr != null) response(avgIr, drift) else PowerAverage.combine(perSweep)
         return finish(label, ir, resp, quality, noiseModel(sw, segs, irs, perSweep.map { it.db }))
+    }
+
+    /**
+     * IR → response on the session grid. A drift-compensated IR runs on the recorder's clock, where every
+     * frequency reads (1 + drift) low: evaluate there and label with the true frequencies (Python `_response`).
+     */
+    private fun response(ir: ImpulseResponse, drift: Double): FrequencyResponse {
+        if (drift == 0.0) return Spectrum.irToResponse(ir, freqs, config.window)
+        val r = Spectrum.irToResponse(ir, DoubleArray(freqs.size) { freqs[it] / (1 + drift) }, config.window)
+        return FrequencyResponse(freqs, r.db, r.meta + ("drift" to drift.toString()))
     }
 
     fun add(m: Measurement): Measurement = m.also { _measurements += it }

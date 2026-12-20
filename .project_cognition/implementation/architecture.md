@@ -62,6 +62,7 @@ Package layout, domain model and the full list of extension points: see `plans/p
 | Warm-up + repeated sweeps in one playback, coherently averaged | Bluetooth start-up corrupts a cold sweep; repeats give SNR and a consistency check | ADR_009 |
 | Per-frequency uncertainty from in-sweep residual noise, reported per region | Honest error bars at the resolution used; leading silence misses bursts | ADR_010 |
 | Random-effects weighted room average; 2σ-gated fitting; per-region verification; region warnings | Correct only what the measurement can confirm; equals plain average when data is good | ADR_011 |
+| Recorder clock-drift compensation via the analytic stretched sweep; FDW not default | Bluetooth drift chirps the IR and clips bass; measured 1.99 → 0.72 dB bass repeatability | ADR_012 |
 
 ## Constraints
 - Never boost dips; total boost capped (default +3 dB); headroom applied automatically; limiter always on.
@@ -96,4 +97,5 @@ Package layout, domain model and the full list of extension points: see `plans/p
   - Repeated-sweep measurement (ADR_009): every position, verification and engine-check phase is warm-up + 2 sweeps, averaged; quality reports sweep agreement.
   - PLAN_002 P1 done (ADR_010): noise profile, analytic noise floor, in-sweep residual, per-region SNR/uncertainty/repeat in every measurement (Python + Kotlin + goldens); app captures 4 s of room noise before the level check and shows accuracy per region per position; engine check reports EQ-off repeatability per region.
   - PLAN_002 P2 done (ADR_011): uncertainty-weighted room average (random effects), uncertainty-gated PEQ fit (room + tone), per-region verification against the same position, per-region quality warnings, uncertainty stored in profiles; app shows "How sure" on the result and per-region check lines. Python + Kotlin + goldens (`WeightedGoldenTest`).
-  - 131 Python and 50 Kotlin acoustics/app tests pass.
+  - PLAN_002 P3 done (ADR_012): drift estimation (band arrivals; sweep-to-sweep for sequences), compensated deconvolution with `LogSweep.stretched`, frequency relabel, drift-aware sequence slicing, `drift_ppm`/`drift_method` in quality, app line. Python + Kotlin + goldens (`DriftGoldenTest`); earlier goldens bit-identical.
+  - 139 Python and 26 Kotlin acoustics tests pass.

@@ -85,8 +85,11 @@ class SimulatedRoom:
 
 def simulate_recording(room: SimulatedRoom, playback: np.ndarray, position: int = 0, delay_s: float = 0.0,
                        gain_db: float = -6.0, noise_dbfs: float = -80.0, distortion: float = 0.0,
-                       seed: int = 0) -> np.ndarray:
-    """Pass ``playback`` through speaker+room, add latency, noise and optional distortion."""
+                       seed: int = 0, drift: float = 0.0) -> np.ndarray:
+    """Pass ``playback`` through speaker+room, add latency, noise and optional distortion.
+
+    ``drift``: the recorder's clock runs slow by this fraction (a Bluetooth link), so the recording is
+    the played sound stretched by (1 + drift); applied by band-limited (FFT) resampling."""
     x = np.asarray(playback, float)
     if distortion > 0:
         x = np.tanh(distortion * x) / distortion
@@ -94,6 +97,8 @@ def simulate_recording(room: SimulatedRoom, playback: np.ndarray, position: int 
     y *= 10 ** (gain_db / 20)
     d = int(round(delay_s * room.fs))
     y = np.concatenate([np.zeros(d), y])[: x.size]
+    if drift:
+        y = signal.resample(y, int(round(y.size * (1 + drift))))
     rng = np.random.default_rng(seed)
     y += rng.standard_normal(y.size) * 10 ** (noise_dbfs / 20)
     return y

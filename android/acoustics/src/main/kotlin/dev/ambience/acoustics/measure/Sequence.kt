@@ -33,13 +33,17 @@ data class SweepSequence(
     }
 
     /** One slice per measured sweep: its slot plus the next slot's leading silence (late arrivals keep their tail). */
-    fun segments(recording: DoubleArray): List<DoubleArray> {
+    /** [drift]: slice on the recorder's stretched time axis (ADR_012) so the arrivals coincide. */
+    fun segments(recording: DoubleArray, drift: Double = 0.0): List<DoubleArray> {
         val start = warmup?.signal()?.size ?: 0
         val slot = sweep.signal().size
         val extra = (sweep.preSilenceS * fs).toInt()
+        val k = 1 + drift
+        // Math.rint: half to even, as Python's round().
+        val at = { x: Int -> if (drift == 0.0) x else Math.rint(x * k).toInt() }
         return List(repeats) { i ->
-            val a = min(start + i * slot, recording.size)
-            recording.copyOfRange(a, min(start + (i + 1) * slot + extra, recording.size))
+            val a = min(at(start + i * slot), recording.size)
+            recording.copyOfRange(a, min(at(start + (i + 1) * slot + extra), recording.size))
         }
     }
 

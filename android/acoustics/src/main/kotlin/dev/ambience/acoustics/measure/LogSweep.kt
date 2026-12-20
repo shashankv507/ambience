@@ -50,6 +50,17 @@ data class LogSweep(
         require(fadeInS + fadeOutS < durationS) { "fades longer than sweep" }
     }
 
+    /**
+     * This sweep as recorded by a clock running [drift] slow relative to the player's: again an exact
+     * exponential sweep with frequencies divided and durations multiplied by (1 + drift) (ADR_012).
+     */
+    fun stretched(drift: Double): LogSweep {
+        if (drift == 0.0) return this
+        val k = 1 + drift
+        return copy(fStart = fStart / k, fEnd = fEnd / k, durationS = durationS * k, fadeInS = fadeInS * k,
+            fadeOutS = fadeOutS * k, preSilenceS = preSilenceS * k, postSilenceS = postSilenceS * k)
+    }
+
     /** L: time for the sweep frequency to grow by a factor e. */
     val rate: Double get() = durationS / ln(fEnd / fStart)
 

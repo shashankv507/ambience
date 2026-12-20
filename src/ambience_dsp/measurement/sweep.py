@@ -8,7 +8,7 @@ peak at ``-L·ln(k)`` and are excluded by the IR window.
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -57,6 +57,17 @@ class LogSweep:
         pre = np.zeros(int(round(self.pre_silence_s * self.fs)))
         post = np.zeros(int(round(self.post_silence_s * self.fs)))
         return np.concatenate([pre, self.sweep(), post])
+
+    def stretched(self, drift: float) -> "LogSweep":
+        """This sweep as recorded by a clock running ``drift`` slow relative to the player's (received
+        duration × (1 + drift)). A stretched exponential sweep is again an exact exponential sweep with
+        every frequency divided and every duration multiplied by (1 + drift) (ADR_012)."""
+        if drift == 0:
+            return self
+        k = 1 + drift
+        return replace(self, f_start=self.f_start / k, f_end=self.f_end / k, duration_s=self.duration_s * k,
+                       fade_in_s=self.fade_in_s * k, fade_out_s=self.fade_out_s * k,
+                       pre_silence_s=self.pre_silence_s * k, post_silence_s=self.post_silence_s * k)
 
     def harmonic_offset_s(self, k: int) -> float:
         """How far before the linear peak the k-th harmonic IR appears."""

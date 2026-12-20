@@ -42,7 +42,7 @@ PLAN_001 delivered the platform (M0–M2 code complete, M3/M4 still apply, carri
    - Uncertainty-weighted fitting; no correction where the error bar is at least the correction size.
    - Per-region verification ("bass improved 4.1 ± 0.4 dB").
    - Noise-relative thresholds replace fixed ones.
-3. **P3 — Region-aware analysis.** A frequency-dependent window (long in the bass, short in the treble; review item 2.1) and per-region smoothing and averaging targets.
+3. **P3 — Region-aware analysis.** ✅ Done 2026-12-21, rescoped on evidence (ADR_012). Real-room data showed short windows make things worse on the Bluetooth chain, because recorder clock drift chirps the IR. P3 delivered drift estimation and compensation (bass playback-to-playback difference 1.99 → 0.72 dB). The FDW stays a non-default extension point, to be revisited with P5 data.
 4. **P4 — Smart sweep.**
    - The sweep rate is shaped from the noise profile and region needs (more time where the SNR is short).
    - Band-limited by default (upper limit = tone-correction limit: 5 kHz uncalibrated), which removes the shrill part.
