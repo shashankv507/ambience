@@ -58,10 +58,11 @@ Package layout, domain model and the full list of extension points: see `plans/p
 | Control-path DSP in Kotlin (JVM, golden-tested); C++ only for real-time paths | Faster iteration; microsecond-scale maths doesn't need native code | ADR_005 |
 | Separate broad "tone correction" layer above the room-mode region | Fixes speaker coloration and balance without chasing position-specific comb filtering | ADR_006 |
 | One custom-EQ editor (Simple 5/10/15/31 faders ↔ Advanced free bands) on an interactive graph, with live preview via a style-layer override | Edit what you hear, hear it while editing, safety layers stay in the chain | ADR_007 |
+| On-device engine check (step vs blended bands) before trusting the renderer model | OEM engines may differ; a measurement replaces the assumption | ADR_008 |
 
 ## Constraints
 - Never boost dips; total boost capped (default +3 dB); headroom applied automatically; limiter always on.
-- Room (boom) correction range by default 20–300 Hz (up to the Schroeder frequency). Above it, only the broad tone layer (ADR_006): 1/3-octave smoothing, ≤5 filters, Q ≤ 2, boosts ≤ +2 dB.
+- Room (boom) correction range by default 20–300 Hz (up to the Schroeder frequency). Above it, only the broad tone layer (ADR_006): 1/3-octave smoothing, ≤5 filters, Q ≤ 2, boosts ≤ +2 dB, up to 5 kHz without a mic calibration (10 kHz with one).
 - Measurement must not depend on output delay or route.
 
 ## Current State
@@ -85,3 +86,8 @@ Package layout, domain model and the full list of extension points: see `plans/p
   - Tone correction layer (ADR_006) in Python, Kotlin, profile documents, setups (`tone_enabled`/`tone_strength`), the Home slider, the wizard result and verification. 91 Python and 34 Kotlin tests pass.
   - Pending: the first real measurement by the user (TD-17 → Thump, and the phone speaker), then the drum-path export.
 - 2026-12-20: **Custom EQ editor redesigned** (ADR_007). `ui/eq/` contains `EqDraft` (pure editing rules), `EqEditorViewModel` (undo, copy-on-edit, preview), `EqGraph` (drag/paint), `Faders`, `BandPanel`, `EqEditor` and `StyleList` (curve thumbnails; tap to use). `AppGraph.setPreviewStyle` gives live preview. `GraphicEq` moved to its own file with 5/10/15/31 layouts and `fromResponse` (golden parity). 102 Python and 43 Kotlin tests pass.
+- 2026-12-20: **Review fixes, "Now" tier.**
+  - Band SNR is now measured while the sweep is in each octave (`swept_band_snr_db`). The old fixed 4 s window understated every band by about 8–13 dB, and above about 5 kHz it saw silence (it read 0 dB), which hurt the level check (2 s sweep).
+  - The tone band is capped at 5 kHz without a mic calibration.
+  - Engine check (ADR_008) built: Diagnostics → Engine check. It still needs a run on the device.
+  - 109 Python and 46 Kotlin tests pass.

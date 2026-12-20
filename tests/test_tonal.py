@@ -4,7 +4,7 @@ import pytest
 
 from ambience_dsp.core import DEFAULT_GRID
 from ambience_dsp.core.types import FrequencyResponse
-from ambience_dsp.filters import HIGH_PASS, LOW_PASS, PEAKING, FilterSet, FilterSpec
+from ambience_dsp.filters import HIGH_PASS, HIGH_SHELF, LOW_PASS, PEAKING, FilterSet, FilterSpec
 from ambience_dsp.fitting import FitConstraints, TonalSettings, fit_tone, metrics, tonal_constraints
 from ambience_dsp.session import RoomProfile
 
@@ -35,7 +35,7 @@ def test_cuts_the_speakers_presence_peak(phone_tone):
 
 def test_tonal_limits_hold(phone_tone):
     s, c = TonalSettings(), phone_tone.constraints
-    assert c.f_min == pytest.approx(380.0) and c.f_max == pytest.approx(10000.0)
+    assert c.f_min == pytest.approx(380.0) and c.f_max == pytest.approx(s.uncalibrated_f_max)
     assert len(phone_tone.filters) <= s.max_filters
     for f in phone_tone.filters.filters:
         assert -s.max_cut_db - 1e-9 <= f.gain_db <= s.max_boost_db + 1e-9
@@ -108,3 +108,14 @@ def test_tone_verification_on_a_colored_speaker():
     v = verify(p, corrected, include_tone=True)
     assert v.improved and v.matches_prediction, v
     assert verify_tone(p.__class__.from_dict({**p.to_dict(), "tone": None}), corrected) is None
+
+
+def test_tone_band_stops_at_5k_without_mic_calibration():
+    """An uncalibrated phone mic's treble is not trusted: nothing above 5 kHz is corrected."""
+    dull_top = FilterSet.of([FilterSpec(HIGH_SHELF, 7000, -4, 0.7)])
+    plain = fit_tone(_response(dull_top), np.zeros(FREQS.size), FilterSet(), MODAL)
+    assert plain.constraints.f_max == pytest.approx(5000.0)
+    assert all(f.fc <= 5000.0 * 1.0001 for f in plain.filters.filters)
+    cal = fit_tone(_response(dull_top), np.zeros(FREQS.size), FilterSet(), MODAL, calibrated=True)
+    assert cal.constraints.f_max == pytest.approx(10000.0)
+    assert any(f.fc > 5000.0 and f.gain_db > 0 for f in cal.filters.filters)

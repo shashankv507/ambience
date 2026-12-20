@@ -74,7 +74,7 @@ class MeasurementSession(
         val mean = recording.average()
         val rec = DoubleArray(recording.size) { recording[it] - mean }
         val ir = ex.extractIr(rec, config.irLengthS)
-        val quality = Quality.assess(rec, ir, ex.fs, ex.preSilenceS, config.thresholds)
+        val quality = Quality.assess(rec, ir, ex.fs, ex.preSilenceS, config.thresholds, sweep = ex)
         var resp = Spectrum.irToResponse(ir, freqs, config.window)
         calibration?.let { resp = it.apply(resp) }
         return Measurement(label, ir, resp, quality)
@@ -116,7 +116,7 @@ class MeasurementSession(
         val targetDb = Targets.align(t.evaluate(measured.freqs), measured, config.analysis.referenceBand)
         val result = fitter.fit(measured, targetDb, c)
         val avg = average()
-        val toneFit = tone?.let { Tonal.fit(avg, t.evaluate(avg.freqs), result.filters, c, it) }
+        val toneFit = tone?.let { Tonal.fit(avg, t.evaluate(avg.freqs), result.filters, c, it, calibrated = calibration != null) }
         return RoomProfile(
             name, Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(), measured, targetDb, t, result.filters, c,
             report, result.metrics, result.predicted, _measurements.size, config.excitation, device, room, calibration?.micId, toneFit,

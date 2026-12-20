@@ -41,6 +41,7 @@ fun DiagnosticsScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
             Line("Limiter", "${fmtDb(b.limiter.thresholdDbfs)}FS, ${b.limiter.attackMs} / ${b.limiter.releaseMs} ms (always on)")
             Line("Layers", active.chain.layers.joinToString { "${it.name} ${(it.strength * 100).toInt()}%" + if (!it.enabled) " (off)" else "" })
         }
+        EngineCheckSection(active.device.name)
         Section("If EQ seems to have no effect") {
             Text(
                 "• Some phones ignore effects on the global mix. Then EQ only applies to apps that announce their " +

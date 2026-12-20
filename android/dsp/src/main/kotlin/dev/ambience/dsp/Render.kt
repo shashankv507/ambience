@@ -27,15 +27,44 @@ data class BandEqConfig(
     @SerialName("max_error_db") val maxErrorDb: Double = 0.0,
     val warnings: List<String> = emptyList(),
 ) {
-    fun reconstructDb(freqs: DoubleArray): DoubleArray = DoubleArray(freqs.size) { i ->
-        // searchsorted(side="left"): first cutoff >= f
-        var idx = cutoffsHz.indexOfFirst { it >= freqs[i] }
-        if (idx < 0) idx = cutoffsHz.size
-        gainsDb[minOf(idx, gainsDb.size - 1)]
+    /**
+     * Band gains (no input gain) at [freqs]. "step": each band's gain holds across it (the
+     * renderer's assumption); "linear": blended in log-frequency between [bandCentres]
+     * (mirror of Python; which one the device does is measured, ADR_008).
+     */
+    fun reconstructDb(freqs: DoubleArray, interpolation: String = "step"): DoubleArray = when (interpolation) {
+        "step" -> DoubleArray(freqs.size) { i ->
+            // searchsorted(side="left"): first cutoff >= f
+            var idx = cutoffsHz.indexOfFirst { it >= freqs[i] }
+            if (idx < 0) idx = cutoffsHz.size
+            gainsDb[minOf(idx, gainsDb.size - 1)]
+        }
+        "linear" -> {
+            val c = bandCentres(cutoffsHz.toDoubleArray())
+            DoubleArray(freqs.size) { i ->
+                val x = kotlin.math.ln(freqs[i])
+                val j = c.indexOfFirst { kotlin.math.ln(it) >= x }
+                when {
+                    j == 0 -> gainsDb[0]
+                    j < 0 -> gainsDb.last()
+                    else -> {
+                        val x0 = kotlin.math.ln(c[j - 1]); val x1 = kotlin.math.ln(c[j])
+                        gainsDb[j - 1] + (gainsDb[j] - gainsDb[j - 1]) * (x - x0) / (x1 - x0)
+                    }
+                }
+            }
+        }
+        else -> throw IllegalArgumentException("unknown interpolation '$interpolation'")
     }
 
     companion object {
         /** Flat pass-through (used when EQ is off but the limiter must stay active). */
+        /** Geometric centre of each band; band 0 starts at min(20 Hz, cutoff/2). */
+        fun bandCentres(cutoffs: DoubleArray): DoubleArray = DoubleArray(cutoffs.size) { i ->
+            val lower = if (i == 0) minOf(20.0, cutoffs[0] / 2) else cutoffs[i - 1]
+            kotlin.math.sqrt(lower * cutoffs[i])
+        }
+
         fun bypass(limiter: LimiterConfig, fs: Int = 48000) =
             BandEqConfig(0.0, listOf(fs / 2.0), listOf(0.0), limiter)
     }

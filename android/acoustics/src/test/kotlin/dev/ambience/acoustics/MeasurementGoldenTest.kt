@@ -64,7 +64,7 @@ class MeasurementGoldenTest {
             assertEquals(p.num("delay_s"), ir.delayS!!, 1e-12)
             val peak = abs(ir.samples[ir.peakIndex])
             assertClose(p.arr("ir_head"), ir.samples.copyOf(2400), 1e-7 * peak, "ir $i")
-            val q = Quality.assess(recordings[i], ir, sweep.fs, sweep.preSilenceS)
+            val q = Quality.assess(recordings[i], ir, sweep.fs, sweep.preSilenceS, sweep = sweep)
             val gq = p.obj("quality")
             assertEquals(gq.num("peak_dbfs"), q.peakDbfs, 1e-9)
             assertEquals(gq.num("clip_fraction"), q.clipFraction, 1e-12)
@@ -160,6 +160,8 @@ class MeasurementGoldenTest {
         assertEquals(TonalSettings(), settings)
         val c = Tonal.constraints(modal, settings)!!
         assertEquals(Documents.json.decodeFromJsonElement(FitConstraints.serializer(), t.getValue("constraints")), c)
+        assertEquals(Documents.json.decodeFromJsonElement(FitConstraints.serializer(), t.getValue("constraints_calibrated")),
+            Tonal.constraints(modal, settings, calibrated = true))
         val tone = Tonal.fit(FrequencyResponse(freqs, t.arr("average_db")), t.arr("target_raw_db"), modalFilters, modal, settings)!!
         assertClose(t.arr("measured_db"), tone.measured.db, 1e-6, "tone input")
         assertClose(t.arr("target_db"), tone.targetDb, 1e-6, "aligned target")

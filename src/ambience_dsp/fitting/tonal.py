@@ -35,7 +35,8 @@ TONE_SET_NAME = "tone_correction"
 @dataclass(frozen=True)
 class TonalSettings:
     smoothing_fraction: float = 3.0
-    f_max: float = 10000.0
+    f_max: float = 10000.0            # top of the tone band with a calibrated mic
+    uncalibrated_f_max: float = 5000.0  # without one: phone MEMS mics drift above ~5 kHz, and we must not "correct" the mic
     max_filters: int = 5
     max_boost_db: float = 2.0
     max_cut_db: float = 6.0
@@ -78,9 +79,11 @@ class ToneCorrection:
                    FrequencyResponse.from_dict(d["predicted"]), d.get("metrics", {}))
 
 
-def tonal_constraints(modal: FitConstraints, s: TonalSettings = TonalSettings()) -> FitConstraints | None:
-    """Tone band starts where the room correction stops (or at the speaker's cutoff)."""
-    f_max = min(s.f_max, modal.fs * 0.45)
+def tonal_constraints(modal: FitConstraints, s: TonalSettings = TonalSettings(),
+                      calibrated: bool = False) -> FitConstraints | None:
+    """Tone band starts where the room correction stops (or at the speaker's cutoff) and ends
+    at ``f_max`` with a calibrated mic, ``uncalibrated_f_max`` without one."""
+    f_max = min(s.f_max if calibrated else s.uncalibrated_f_max, modal.fs * 0.45)
     f_min = max(modal.f_max, modal.low_limit_hz or 0.0)
     if f_max < f_min * 2 ** s.min_octaves:
         return None
@@ -103,9 +106,10 @@ def align_over(target_db: np.ndarray, measured: FrequencyResponse, c: FitConstra
 
 def fit_tone(average: FrequencyResponse, target_db: np.ndarray, modal_correction: FilterSet,
              modal: FitConstraints, s: TonalSettings = TonalSettings(),
-             fitter: PeqFitter | None = None) -> ToneCorrection | None:
-    """Fit the tone layer. ``target_db`` is the (unaligned) target on ``average.freqs``."""
-    c = tonal_constraints(modal, s)
+             fitter: PeqFitter | None = None, calibrated: bool = False) -> ToneCorrection | None:
+    """Fit the tone layer. ``target_db`` is the (unaligned) target on ``average.freqs``;
+    ``calibrated`` says whether a mic calibration was applied (widens the band, see :func:`tonal_constraints`)."""
+    c = tonal_constraints(modal, s, calibrated)
     if c is None:
         return None
     smoothed = FractionalOctave(s.smoothing_fraction, "power").apply(average)

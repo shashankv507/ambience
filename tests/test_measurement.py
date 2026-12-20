@@ -72,3 +72,23 @@ def test_excitation_roundtrip(sweep):
 def test_invalid_sweep():
     with pytest.raises(ValueError):
         LogSweep(f_end=30000, fs=48000)
+
+
+def test_swept_band_snr_matches_analytic_value():
+    """Sweep + white noise: in-band SNR while the sweep is in the octave is known in closed form."""
+    sw = LogSweep(duration_s=5.0, pre_silence_s=1.0, post_silence_s=1.0)
+    rng = np.random.default_rng(3)
+    sigma = 10 ** (-60 / 20)
+    rec = sw.signal() + rng.normal(0, sigma, sw.signal().size)
+    ir = sw.extract_ir(rec)
+    swept = assess(rec, ir, 48000, sw.pre_silence_s, sweep=sw).band_snr_db
+    legacy = assess(rec, ir, 48000, sw.pre_silence_s).band_snr_db
+    amp = 10 ** (sw.level_dbfs / 20)
+    for fc in (125.0, 1000.0, 4000.0):
+        lo, hi = fc / np.sqrt(2), fc * np.sqrt(2)
+        t_oct = sw.rate * np.log(2)
+        sig = amp**2 / 2 * t_oct / (t_oct + 0.1)  # sine power, diluted only by the decay tail
+        noise = sigma**2 * (hi - lo) / 24000
+        expected = 10 * np.log10(sig / noise)
+        assert swept[fc] == pytest.approx(expected, abs=1.0)
+        assert swept[fc] - legacy[fc] > 6  # the old 4 s average understated every band

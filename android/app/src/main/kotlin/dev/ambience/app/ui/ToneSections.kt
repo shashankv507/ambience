@@ -31,6 +31,11 @@ internal fun ToneSection(t: ToneResult?) {
                 Series("Corrected", t.predicted.freqs, t.predicted.db, Palette.predicted, width = 2.2f)),
             Modifier.padding(top = 8.dp), yMin = autoMin(listOf(t.measured.db, t.target.db)), yMax = autoMax(listOf(t.measured.db)),
         )
+        if (t.fMaxHz <= 5000.0 + 1e-6) {
+            Text("Treble above ${fmtHz(t.fMaxHz)} is left alone: the phone's own mic isn't accurate enough up there " +
+                "to correct it without a calibration file.", style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp))
+        }
         if (t.filters.filters.isEmpty()) {
             Text("Already close to the target: nothing to change.", style = MaterialTheme.typography.bodySmall)
         } else {

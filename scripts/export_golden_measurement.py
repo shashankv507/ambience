@@ -22,7 +22,7 @@ from ambience_dsp.analysis.base import local_deviation
 from ambience_dsp.analysis.decay import band_decay
 from ambience_dsp.core import FrequencyResponse, jsonable
 from ambience_dsp.filters import HIGH_SHELF, PEAKING, FilterSet, FilterSpec
-from ambience_dsp.fitting import FitConstraints, PeqFitter, TonalSettings, fit_tone
+from ambience_dsp.fitting import FitConstraints, PeqFitter, TonalSettings, fit_tone, tonal_constraints
 from ambience_dsp.io.wav import read_wav, write_wav
 from ambience_dsp.measurement import LogSweep, assess
 from ambience_dsp.response import FractionalOctave, PowerAverage, RoomEqSmoothing, TimeWindow, ir_to_response
@@ -59,7 +59,7 @@ def main() -> None:
         write_wav(path, simulate_recording(ROOM, SWEEP.signal(), position=p, seed=p, delay_s=DELAY_S), SWEEP.fs)
         rec, fs = read_wav(path)
         ir = SWEEP.extract_ir(rec, 1.0)
-        q = assess(rec, ir, fs, SWEEP.pre_silence_s)
+        q = assess(rec, ir, fs, SWEEP.pre_silence_s, sweep=SWEEP)
         m = session.add_recording(rec, fs, f"Position {p + 1}")
         positions.append({
             "wav": path.name, "source_peak_index": ir.meta["source_peak_index"], "peak_index": ir.peak_index,
@@ -111,7 +111,8 @@ def main() -> None:
                                   for f in report.findings]},
         "fit": {"constraints": c.to_dict(), "target": target.to_dict(), "measured_db": measured.magnitude_db,
                 "target_db": target_db, "filters": fit.filters.to_dict(), "metrics": dict(fit.metrics)},
-        "tone": {"settings": TonalSettings().to_dict(), "average_db": colored.magnitude_db, "target_raw_db": tone_target,
+        "tone": {"settings": TonalSettings().to_dict(), "calibrated": False,
+                 "constraints_calibrated": tonal_constraints(c, TonalSettings(), calibrated=True).to_dict(), "average_db": colored.magnitude_db, "target_raw_db": tone_target,
                  "constraints": tone.constraints.to_dict(), "measured_db": tone.measured.magnitude_db,
                  "target_db": tone.target_db, "filters": tone.filters.to_dict(), "metrics": dict(tone.metrics),
                  "predicted_db": tone.predicted.magnitude_db,

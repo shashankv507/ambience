@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 import numpy as np
 from scipy import signal
 
 from ..core.types import FrequencyResponse, ImpulseResponse
+
+if TYPE_CHECKING:
+    from .sweep import LogSweep
 
 OCTAVE_CENTERS = (31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
 
@@ -83,6 +86,41 @@ def band_snr_db(active: np.ndarray, noise: np.ndarray, fs: int,
     return out
 
 
+SWEEP_TAIL_S = 0.1
+
+
+def swept_band_snr_db(recording: np.ndarray, arrival: int, noise: np.ndarray, fs: int, sweep: "LogSweep",
+                      centers: Sequence[float] = OCTAVE_CENTERS, tail_s: float = SWEEP_TAIL_S) -> dict[float, float]:
+    """Per-octave SNR measured only while the sweep is inside each octave.
+
+    An exponential sweep is at frequency f at t(f) = rate·ln(f/f_start), so each octave
+    is played for a fixed, short time (duration / number of octaves). Averaging the
+    band power over the whole sweep instead dilutes it by that ratio (≈10 dB for a
+    5 s, 10-octave sweep) and makes every band look noisier than it is. ``tail_s``
+    keeps the room's decay and Bluetooth timing jitter inside the window. Signal and
+    noise use the same Welch segment length, so their band sums compare directly.
+    """
+    if noise.size < fs // 10:
+        return {}
+    out: dict[float, float] = {}
+    for fc in centers:
+        lo, hi = fc / np.sqrt(2), fc * np.sqrt(2)
+        if hi >= fs / 2 or hi <= sweep.f_start or lo >= sweep.f_end:
+            continue
+        t0 = sweep.rate * np.log(max(lo, sweep.f_start) / sweep.f_start)
+        t1 = sweep.rate * np.log(min(hi, sweep.f_end) / sweep.f_start) + tail_s
+        seg = recording[arrival + int(t0 * fs): arrival + int(t1 * fs)]
+        if seg.size < fs // 20:
+            continue
+        nper = min(8192, seg.size, noise.size)
+        f, p_sig = signal.welch(seg, fs, nperseg=nper)
+        _, p_noise = signal.welch(noise, fs, nperseg=nper)
+        sel = (f >= lo) & (f < hi)
+        if sel.any():
+            out[fc] = float(10 * np.log10(np.sum(p_sig[sel]) / max(np.sum(p_noise[sel]), 1e-30)))
+    return out
+
+
 def repeatability_rms_db(a: FrequencyResponse, b: FrequencyResponse, f_lo: float = 20, f_hi: float = 20000) -> float:
     b = b.interpolate(a.freqs)
     sel = (a.freqs >= f_lo) & (a.freqs <= f_hi)
@@ -92,8 +130,13 @@ def repeatability_rms_db(a: FrequencyResponse, b: FrequencyResponse, f_lo: float
 
 
 def assess(recording: np.ndarray, ir: ImpulseResponse, fs: int, pre_silence_s: float,
-           thresholds: QualityThresholds = QualityThresholds(), correction_band: tuple[float, float] = (20, 300)) -> QualityReport:
-    """Compute quality metrics for one sweep recording and list any issues."""
+           thresholds: QualityThresholds = QualityThresholds(), correction_band: tuple[float, float] = (20, 300),
+           sweep: "LogSweep | None" = None) -> QualityReport:
+    """Compute quality metrics for one sweep recording and list any issues.
+
+    With ``sweep`` given, band SNR is measured while the sweep is in each band
+    (:func:`swept_band_snr_db`); without it, over a fixed 4 s window (legacy, understated).
+    """
     pk = peak_dbfs(recording)
     clip = clip_fraction(recording)
     snr = ir_snr_db(ir)
@@ -101,8 +144,10 @@ def assess(recording: np.ndarray, ir: ImpulseResponse, fs: int, pre_silence_s: f
     arrival = int(max(pre_silence_s + delay, 0) * fs)
     guard = int(0.05 * fs)
     noise = recording[: max(arrival - guard, 0)]
-    active = recording[arrival: arrival + int(1.0 * fs) * 4]
-    bands = band_snr_db(active, noise, fs)
+    if sweep is not None:
+        bands = swept_band_snr_db(recording, arrival, noise, fs, sweep)
+    else:
+        bands = band_snr_db(recording[arrival: arrival + int(1.0 * fs) * 4], noise, fs)
 
     issues: list[str] = []
     if clip > thresholds.max_clip_fraction:

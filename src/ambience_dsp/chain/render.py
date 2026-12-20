@@ -38,6 +38,13 @@ def _limiter(curve: CombinedCurve) -> LimiterConfig:
     return LimiterConfig(s.limiter_threshold_dbfs, s.limiter_attack_ms, s.limiter_release_ms)
 
 
+def band_centres(cutoffs_hz: np.ndarray) -> np.ndarray:
+    """Geometric centre of each band (i spans (cutoff[i-1], cutoff[i]]; band 0 starts at min(20 Hz, cutoff/2))."""
+    cut = np.asarray(cutoffs_hz, float)
+    lower = np.concatenate([[min(20.0, cut[0] / 2)], cut[:-1]])
+    return np.sqrt(lower * cut)
+
+
 @serializable
 @dataclass(frozen=True)
 class BandEqConfig:
@@ -53,9 +60,23 @@ class BandEqConfig:
     max_error_db: float = 0.0
     warnings: tuple[str, ...] = ()
 
-    def reconstruct_db(self, freqs: np.ndarray) -> np.ndarray:
-        idx = np.searchsorted(np.asarray(self.cutoffs_hz), freqs, side="left")
-        return np.asarray(self.gains_db)[np.minimum(idx, len(self.gains_db) - 1)]
+    def reconstruct_db(self, freqs: np.ndarray, interpolation: str = "step") -> np.ndarray:
+        """Band gains (no input gain) as the engine would apply them at ``freqs``.
+
+        ``step``: each band's gain holds across the band (what the renderer assumes).
+        ``linear``: gains blend linearly in log-frequency between band centres
+        (geometric means of the band edges; the first band starts at 20 Hz or half its
+        cutoff). Which one DynamicsProcessing does is measured on the device (ADR_008).
+        """
+        freqs = np.asarray(freqs, float)
+        cut = np.asarray(self.cutoffs_hz, float)
+        gains = np.asarray(self.gains_db, float)
+        if interpolation == "step":
+            idx = np.searchsorted(cut, freqs, side="left")
+            return gains[np.minimum(idx, len(gains) - 1)]
+        if interpolation == "linear":
+            return np.interp(np.log(freqs), np.log(band_centres(cut)), gains)
+        raise ValueError(f"unknown interpolation '{interpolation}'")
 
     def to_dict(self) -> dict[str, Any]:
         return {"input_gain_db": self.input_gain_db, "cutoffs_hz": list(self.cutoffs_hz), "gains_db": list(self.gains_db),

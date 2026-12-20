@@ -3,6 +3,7 @@ package dev.ambience.acoustics.measure
 import dev.ambience.acoustics.core.ImpulseResponse
 import dev.ambience.acoustics.math.Signal
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -62,9 +63,43 @@ object Quality {
         return out
     }
 
+    const val SWEEP_TAIL_S = 0.1
+
+    /**
+     * Per-octave SNR measured only while the sweep is inside each octave (mirror of Python
+     * `swept_band_snr_db`). Averaging over the whole sweep dilutes each band by the
+     * sweep-time ratio (≈10 dB) and, with a fixed window, can miss the top octaves entirely.
+     */
+    fun sweptBandSnrDb(
+        recording: DoubleArray, arrival: Int, noise: DoubleArray, fs: Int, sweep: LogSweep,
+        centers: DoubleArray = OCTAVE_CENTERS, tailS: Double = SWEEP_TAIL_S,
+    ): Map<Double, Double> {
+        if (noise.size < fs / 10) return emptyMap()
+        val out = LinkedHashMap<Double, Double>()
+        for (fc in centers) {
+            val lo = fc / sqrt(2.0); val hi = fc * sqrt(2.0)
+            if (hi >= fs / 2.0 || hi <= sweep.fStart || lo >= sweep.fEnd) continue
+            val t0 = sweep.rate * ln(max(lo, sweep.fStart) / sweep.fStart)
+            val t1 = sweep.rate * ln(min(hi, sweep.fEnd) / sweep.fStart) + tailS
+            val a = min(arrival + (t0 * fs).toInt(), recording.size)
+            val b = min(arrival + (t1 * fs).toInt(), recording.size)
+            if (b - a < fs / 20) continue
+            val seg = recording.copyOfRange(a, b)
+            val nper = minOf(8192, seg.size, noise.size)
+            val (f, pSig) = Signal.welch(seg, fs.toDouble(), nper)
+            val (_, pNoise) = Signal.welch(noise, fs.toDouble(), nper)
+            var sSum = 0.0; var nSum = 0.0; var any = false
+            for (k in f.indices) if (f[k] >= lo && f[k] < hi) { sSum += pSig[k]; nSum += pNoise[k]; any = true }
+            if (any) out[fc] = 10 * log10(sSum / max(nSum, 1e-30))
+        }
+        return out
+    }
+
+    /** With [sweep], band SNR uses [sweptBandSnrDb]; without it, a fixed 4 s window (legacy, understated). */
     fun assess(
         recording: DoubleArray, ir: ImpulseResponse, fs: Int, preSilenceS: Double,
         thresholds: QualityThresholds = QualityThresholds(), correctionBand: Pair<Double, Double> = 20.0 to 300.0,
+        sweep: LogSweep? = null,
     ): QualityReport {
         val pk = peakDbfs(recording)
         val clip = clipFraction(recording)
@@ -72,8 +107,8 @@ object Quality {
         val arrival = (max(preSilenceS + (ir.delayS ?: 0.0), 0.0) * fs).toInt()
         val guard = (0.05 * fs).toInt()
         val noise = recording.copyOfRange(0, min(max(arrival - guard, 0), recording.size))
-        val active = recording.copyOfRange(min(arrival, recording.size), min(arrival + fs * 4, recording.size))
-        val bands = bandSnrDb(active, noise, fs)
+        val bands = if (sweep != null) sweptBandSnrDb(recording, arrival, noise, fs, sweep) else
+            bandSnrDb(recording.copyOfRange(min(arrival, recording.size), min(arrival + fs * 4, recording.size)), noise, fs)
         val issues = mutableListOf<String>()
         if (clip > thresholds.maxClipFraction) {
             issues += "Recording clipped (${"%.2f".format(clip * 100)}% of samples). Lower the playback or input level."

@@ -57,6 +57,22 @@ def graphic_vectors() -> dict:
     return {"cases": cases}
 
 
+def engine_check_vectors() -> dict:
+    """Engine test pattern, step/linear reconstruction and the on-device check analysis (ADR_008)."""
+    from ambience_dsp.chain import LimiterConfig
+    from ambience_dsp.chain.render import band_centres
+    from ambience_dsp.session import engine_check, engine_test_config
+    cfg = engine_test_config(LimiterConfig(-1.0, 1.0, 60.0))
+    f = FrequencyGrid(20, 20000, 96).freqs()
+    rng = np.random.default_rng(7)
+    room = np.convolve(rng.normal(0, 3, f.size), np.ones(9) / 9, "same")
+    processed = room + cfg.reconstruct_db(f, "step") - 0.7 + rng.normal(0, 0.15, f.size)
+    r = engine_check(FrequencyResponse(f, room), FrequencyResponse(f, processed), cfg)
+    return {"config": cfg.to_dict(), "freqs": f.tolist(), "centres": band_centres(np.asarray(cfg.cutoffs_hz)).tolist(),
+            "step_db": cfg.reconstruct_db(f, "step").tolist(), "linear_db": cfg.reconstruct_db(f, "linear").tolist(),
+            "bypass_db": room.tolist(), "processed_db": processed.tolist(), "result": r.to_dict()}
+
+
 def smoothing_vectors() -> dict:
     rng = np.random.default_rng(1)
     f = FrequencyGrid(20, 20000, 48).freqs()
@@ -72,7 +88,7 @@ def main() -> None:
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     for name, fn in (("filters", filters_vectors), ("chain", chain_vectors), ("smoothing", smoothing_vectors),
-                     ("graphic", graphic_vectors)):
+                     ("graphic", graphic_vectors), ("engine_check", engine_check_vectors)):
         (args.out / f"{name}.json").write_text(json.dumps(jsonable(fn())))
         print(f"wrote {args.out / (name + '.json')}")
 

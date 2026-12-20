@@ -18,7 +18,10 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class TonalSettings(
     @SerialName("smoothing_fraction") val smoothingFraction: Double = 3.0,
+    /** Top of the tone band with a calibrated mic. */
     @SerialName("f_max") val fMax: Double = 10000.0,
+    /** Without one: phone MEMS mics drift above ~5 kHz, and the mic must not be "corrected" into the speaker. */
+    @SerialName("uncalibrated_f_max") val uncalibratedFMax: Double = 5000.0,
     @SerialName("max_filters") val maxFilters: Int = 5,
     @SerialName("max_boost_db") val maxBoostDb: Double = 2.0,
     @SerialName("max_cut_db") val maxCutDb: Double = 6.0,
@@ -46,8 +49,8 @@ object Tonal {
     const val SET_NAME = "tone_correction"
 
     /** The tone band starts where the room correction stops, or at the speaker's cutoff. */
-    fun constraints(modal: FitConstraints, s: TonalSettings = TonalSettings()): FitConstraints? {
-        val fMax = min(s.fMax, modal.fs * 0.45)
+    fun constraints(modal: FitConstraints, s: TonalSettings = TonalSettings(), calibrated: Boolean = false): FitConstraints? {
+        val fMax = min(if (calibrated) s.fMax else s.uncalibratedFMax, modal.fs * 0.45)
         val fMin = max(modal.fMax, modal.lowLimitHz ?: 0.0)
         if (fMax < fMin * 2.0.pow(s.minOctaves)) return null
         return FitConstraints(
@@ -77,8 +80,9 @@ object Tonal {
         modal: FitConstraints,
         s: TonalSettings = TonalSettings(),
         fitter: Fitter = PeqFitter(),
+        calibrated: Boolean = false,
     ): ToneCorrection? {
-        val c = constraints(modal, s) ?: return null
+        val c = constraints(modal, s, calibrated) ?: return null
         val smoothed = FractionalOctave(s.smoothingFraction, Mean.POWER).apply(average)
         val modalDb = if (modalCorrection.filters.isNotEmpty()) modalCorrection.responseDb(smoothed.freqs, c.fs.toDouble()) else null
         val measured = smoothed.withDb(DoubleArray(smoothed.freqs.size) { smoothed.db[it] + (modalDb?.get(it) ?: 0.0) }, "stage" to "tone_input")

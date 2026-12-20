@@ -70,7 +70,7 @@ class MeasurementSession:
         ex = self.config.excitation
         rec = condition(recording, fs, ex.fs, channel)
         ir = ex.extract_ir(rec, self.config.ir_length_s)
-        quality = assess(rec, ir, ex.fs, ex.pre_silence_s, self.config.thresholds)
+        quality = assess(rec, ir, ex.fs, ex.pre_silence_s, self.config.thresholds, sweep=ex)
         return self._add(ir, quality, label)
 
     def add_impulse_response(self, ir: ImpulseResponse, label: str | None = None) -> Measurement:
@@ -122,7 +122,8 @@ class MeasurementSession:
         target_db = align(target.evaluate(measured.freqs), measured, self.config.analysis.reference_band)
         result = (fitter or PeqFitter()).fit(measured, target_db, c)
         average = self.average()
-        tone_fit = fit_tone(average, target.evaluate(average.freqs), result.filters, c, tone) if tone else None
+        tone_fit = fit_tone(average, target.evaluate(average.freqs), result.filters, c, tone,
+                           calibrated=self.calibration is not None) if tone else None
         return RoomProfile(
             name=name, created_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"), measured=measured,
             target_db=target_db, target=target.to_dict(), correction=result.filters, constraints=c, report=report,
