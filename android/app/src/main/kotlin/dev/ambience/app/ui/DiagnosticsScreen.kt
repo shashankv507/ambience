@@ -2,6 +2,7 @@ package dev.ambience.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ambience.app.AppViewModel
+import dev.ambience.audio.MicSource
 import dev.ambience.engine.DynamicsProcessingEngine
 import dev.ambience.engine.SessionState
 
@@ -52,7 +54,16 @@ fun DiagnosticsScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
             Line("Limiter", "${fmtDb(b.limiter.thresholdDbfs)}FS, ${b.limiter.attackMs} / ${b.limiter.releaseMs} ms (always on)")
             Line("Layers", active.chain.layers.joinToString { "${it.name} ${(it.strength * 100).toInt()}%" + if (!it.enabled) " (off)" else "" })
         }
+        Section("Measurement microphone path") {
+            val current = MicSource.of(active.state.micSource)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MicSource.entries.forEach { s -> FilterChip(current == s, { vm.setMicSource(s) }, label = { Text(s.label) }) }
+            }
+            Text("Android capture path used for sweeps. Phones without an unprocessed path apply their own processing; " +
+                "pick the one whose engine-check repeatability is lowest.", style = MaterialTheme.typography.bodySmall)
+        }
         EngineCheckSection(active.device.name)
+        StabilitySection(active.device.name)
         Section("If EQ seems to have no effect") {
             Text(
                 "• Some phones ignore effects on the global mix. Then EQ only applies to apps that announce their " +

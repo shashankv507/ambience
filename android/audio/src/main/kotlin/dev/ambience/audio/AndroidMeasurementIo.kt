@@ -32,6 +32,19 @@ class AndroidMeasurementIo(context: Context) : MeasurementIo {
     private val unprocessedSupported: Boolean =
         audio.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
 
+    @Volatile private var source: MicSource = MicSource.AUTO
+
+    override fun setSource(source: MicSource) { this.source = source }
+
+    private fun resolve(s: MicSource): Pair<Int, String> = when (s) {
+        MicSource.AUTO -> if (unprocessedSupported) MediaRecorder.AudioSource.UNPROCESSED to "unprocessed"
+            else MediaRecorder.AudioSource.VOICE_RECOGNITION to "voice_recognition"
+        MicSource.VOICE_RECOGNITION -> MediaRecorder.AudioSource.VOICE_RECOGNITION to s.key
+        MicSource.MIC -> MediaRecorder.AudioSource.MIC to s.key
+        MicSource.CAMCORDER -> MediaRecorder.AudioSource.CAMCORDER to s.key
+        MicSource.VOICE_PERFORMANCE -> MediaRecorder.AudioSource.VOICE_PERFORMANCE to s.key
+    }
+
     override fun microphones(): List<MicInfo> = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
         .filter { it.type in MIC_TYPES }
         .map { d ->
@@ -49,7 +62,7 @@ class AndroidMeasurementIo(context: Context) : MeasurementIo {
             "Microphone permission not granted"
         }
         val chosen = mic ?: microphones().firstOrNull() ?: error("No microphone available")
-        val source = if (unprocessedSupported) MediaRecorder.AudioSource.UNPROCESSED else MediaRecorder.AudioSource.VOICE_RECOGNITION
+        val (source, sourceName) = resolve(this@AndroidMeasurementIo.source)
         val total = signal.size + (tailS * fs).toInt()
         val recordFormat = AudioFormat.Builder().setSampleRate(fs).setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
             .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
@@ -102,11 +115,29 @@ class AndroidMeasurementIo(context: Context) : MeasurementIo {
                 }
                 reader.await()
             }
-            Recording(DoubleArray(total) { out[it].toDouble() }, fs, chosen,
-                if (source == MediaRecorder.AudioSource.UNPROCESSED) "unprocessed" else "voice_recognition")
+            Recording(DoubleArray(total) { out[it].toDouble() }, fs, chosen, sourceName)
         } finally {
             runCatching { track.stop() }; track.release()
             runCatching { record.stop() }; record.release()
+        }
+    }
+
+    override suspend fun <T> holdingOutput(block: suspend () -> T): T {
+        val fs = 48000
+        val silence = FloatArray(fs / 10 * 2) // 100 ms stereo, looped
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(fs).setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(silence.size * 4).build()
+        return try {
+            track.write(silence, 0, silence.size, AudioTrack.WRITE_BLOCKING)
+            track.setLoopPoints(0, silence.size / 2, -1)
+            track.play()
+            block()
+        } finally {
+            runCatching { track.stop() }; track.release()
         }
     }
 

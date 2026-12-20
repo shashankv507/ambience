@@ -49,6 +49,8 @@ data class AppState(
      * the S25 Ultra: bass cuts land where set (10 ms smeared a 45–90 Hz cut out to ~170 Hz), +~85 ms delay (ADR_008).
      */
     @SerialName("engine_frame_ms") val engineFrameMs: Double = 80.0,
+    /** Capture path for measurements (`MicSource.key`); "auto" = UNPROCESSED if supported, else voice recognition. */
+    @SerialName("mic_source") val micSource: String = "auto",
 ) {
     fun setupFor(deviceKey: String): DeviceSetup = setups[deviceKey] ?: DeviceSetup()
 }

@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.ambience.audio.MicSource
 import dev.ambience.data.DeviceSetup
 import dev.ambience.data.SoundStyle
 import dev.ambience.dsp.FilterSet
@@ -52,6 +53,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repository.updateState { it.copy(engineFrameMs = ms) }
         graph.engine.setFrameDuration(ms)
         graph.engine.apply(graph.applied.value)
+    }
+
+    fun setMicSource(source: MicSource) {
+        repository.updateState { it.copy(micSource = source.key) }
+        graph.measurementIo.setSource(source)
     }
 
     fun reattach() {

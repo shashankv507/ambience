@@ -2,6 +2,7 @@ package dev.ambience.app
 
 import android.content.Context
 import dev.ambience.audio.AndroidMeasurementIo
+import dev.ambience.audio.MicSource
 import dev.ambience.audio.MeasurementIo
 import dev.ambience.data.AmbienceRepository
 import dev.ambience.data.AppState
@@ -52,7 +53,9 @@ class AppGraph(context: Context) {
     val engine: EqEngine = DynamicsProcessingEngine(
         bandCount = repository.state.value.bandCount, frameDurationMs = repository.state.value.engineFrameMs,
     )
-    val measurementIo: MeasurementIo = AndroidMeasurementIo(context)
+    val measurementIo: MeasurementIo = AndroidMeasurementIo(context).also {
+        it.setSource(MicSource.of(repository.state.value.micSource))
+    }
 
     private val previewStyle = MutableStateFlow<SoundStyle?>(null)
 

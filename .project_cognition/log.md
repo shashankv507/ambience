@@ -64,3 +64,9 @@ Append entries; do not edit or remove past entries.
 - Built `SweepSequence` (warm-up + N sweeps in one playback, coherent IR average, repeat spread in quality), Python + Kotlin + goldens (ADR_009). Wired into positions, verification and the engine check.
 - Gotcha found in the tests: segment slicing must include the recording tail. The app records 1 s past playback; the test simulations initially didn't, which made the last segment look cleaner than the others.
 - Not yet validated on the device: the phone was locked when the build was ready. Next: engine check with sequences (expect EQ-off repeatability well under the earlier 3.5–5 dB), then a room re-measure at the 80 ms frame.
+
+## 2026-12-20 — Measurement repeatability investigation (on the device)
+- Added Diagnostics → "Measurement microphone path" (persisted `mic_source`) and "Stability test" (8 sweeps in one playback). `MeasurementIo.holdingOutput` keeps one output stream across the engine-check sweeps.
+- Findings are in the ADR_009 results: the TD-17 is SBC-only; bass is stable within a playback but varies between playbacks; the mic path is not the cause; holding the stream did not help in one run.
+- Automation lessons: verify that each run actually started (check the busy text) before waiting on logcat. A missed tap cost about 5 minutes of idle waiting while the user asked why nothing was running.
+- The phone was left with mic source = Voice performance. The user disconnected the phone.

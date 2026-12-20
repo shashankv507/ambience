@@ -55,14 +55,18 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
                 ensureEngineAttached()
                 val limiter = graph.active.value.bands.limiter
                 val test = EngineCheck.testConfig(limiter, graph.engine.status.value.bandCount)
-                val a = sweep("Sweep 1 of 3 (EQ off)", BandEqConfig.bypass(limiter))
-                val b = sweep("Sweep 2 of 3 (test pattern)", test)
-                val c = sweep("Sweep 3 of 3 (EQ off)", BandEqConfig.bypass(limiter))
+                // One held output stream for all three, so they meet the same Bluetooth link state.
+                val (a, b, c) = io.holdingOutput {
+                    delay(1500)
+                    Triple(sweep("Sweep 1 of 3 (EQ off)", BandEqConfig.bypass(limiter)),
+                        sweep("Sweep 2 of 3 (test pattern)", test),
+                        sweep("Sweep 3 of 3 (EQ off)", BandEqConfig.bypass(limiter)))
+                }
                 _ui.update { it.copy(busy = "Analysing…") }
                 val (result, rep) = withContext(Dispatchers.Default) { analyze(a, b, c, test) }
                 val dir = save(listOf(a, b, c), result, rep, graph.engine.status.value.frameMs)
                 val frame = graph.engine.status.value.frameMs
-                Log.i("Ambience", "engine check: frame=${frame}ms ${result.verdict} rms=${result.rmsDb} fit=${result.fitRmsDb} repeat=$rep")
+                Log.i("Ambience", "engine check: frame=${frame}ms source=${a.source} ${result.verdict} rms=${result.rmsDb} fit=${result.fitRmsDb} repeat=$rep")
                 _ui.value = EngineCheckUi(result = result, repeatabilityDb = rep, savedTo = dir)
             } catch (e: Exception) {
                 _ui.value = EngineCheckUi(error = e.message ?: e.javaClass.simpleName)
@@ -114,7 +118,7 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
                 File(dir, "$name.wav").writeBytes(Wav.writeFloat(FloatArray(rec.samples.size) { rec.samples[it].toFloat() }, rec.fs))
             }
             File(dir, "result.txt").writeText(
-                "frame_ms=$frameMs\nverdict=${r.verdict}\nrms_db=${r.rmsDb}\nfit_rms_db=${r.fitRmsDb}\noffset_db=${r.offsetDb}\nrepeatability_db=$rep\n",
+                "frame_ms=$frameMs\nsource=${recs[0].source}\nverdict=${r.verdict}\nrms_db=${r.rmsDb}\nfit_rms_db=${r.fitRmsDb}\noffset_db=${r.offsetDb}\nrepeatability_db=$rep\n",
             )
             dir.path
         }.getOrNull()
