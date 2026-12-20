@@ -109,6 +109,7 @@ private fun LevelStep(vm: MeasureViewModel, ui: MeasureUi) {
     Section(when (lvl.verdict) {
         LevelVerdict.GOOD -> "Level: good"; LevelVerdict.TOO_LOUD -> "Level: too loud"
         LevelVerdict.TOO_QUIET -> "Level: too quiet"; LevelVerdict.NO_SIGNAL -> "No test sound detected"
+        LevelVerdict.LIMITED -> "Level: best possible here"
     }) {
         Text(lvl.detail, modifier = Modifier.padding(top = 8.dp))
         lvl.rangeNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }

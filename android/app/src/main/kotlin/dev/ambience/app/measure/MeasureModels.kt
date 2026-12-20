@@ -8,7 +8,8 @@ import dev.ambience.dsp.FilterSet
 
 enum class Step { PREPARE, LEVEL, POSITIONS, RESULT }
 
-enum class LevelVerdict { NO_SIGNAL, TOO_QUIET, GOOD, TOO_LOUD }
+/** [LIMITED]: the mic is near its maximum but bass is still not clear of the noise; louder can't help. */
+enum class LevelVerdict { NO_SIGNAL, TOO_QUIET, LIMITED, GOOD, TOO_LOUD }
 
 /**
  * Outcome of the level check. [lowestBandHz] is the lowest octave band the speaker

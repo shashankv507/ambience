@@ -48,6 +48,7 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
         device = mapOf("output" to device.name, "output_key" to device.key, "phone" to Build.MODEL),
     )
     private var profile: RoomProfile? = null
+    private var levelChecks = 0
 
     private val _ui = MutableStateFlow(MeasureUi(outputName = device.name, micDescription = describeMic()))
     val ui: StateFlow<MeasureUi> = _ui
@@ -57,7 +58,12 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
         val m = withContext(Dispatchers.Default) {
             MeasurementSession(SessionConfig(excitation = Sweeps.LEVEL_CHECK)).process(rec.samples, rec.fs)
         }
-        _ui.update { it.copy(step = Step.LEVEL, level = LevelCheck.judge(m.quality, phoneSpeaker = device.kind == "speaker")) }
+        val playback = LevelCheck.playback(rec.samples, rec.fs, Sweeps.LEVEL_CHECK, m.quality.delayS)
+        val level = LevelCheck.judge(m.quality, phoneSpeaker = device.kind == "speaker", playback = playback)
+        levelChecks += 1
+        save(rec, "Level check $levelChecks")
+        android.util.Log.i("Ambience", "level check $levelChecks: ${level.verdict} playback=$playback quality=${m.quality}")
+        _ui.update { it.copy(step = Step.LEVEL, level = level) }
     }
 
     fun measurePosition() = run("Measuring position ${session.measurements.size + 1}…") {
