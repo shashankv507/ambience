@@ -70,3 +70,8 @@ Append entries; do not edit or remove past entries.
 - Findings are in the ADR_009 results: the TD-17 is SBC-only; bass is stable within a playback but varies between playbacks; the mic path is not the cause; holding the stream did not help in one run.
 - Automation lessons: verify that each run actually started (check the busy text) before waiting on logcat. A missed tap cost about 5 minutes of idle waiting while the user asked why nothing was running.
 - The phone was left with mic source = Voice performance. The user disconnected the phone.
+
+<!-- 2026-12-21T00:00:00 [planning] [new-plan] PLAN_002: Measurement v2 (noise profiling, per-frequency uncertainty, region-aware analysis, smart sweep, evidence-gated alternative excitations) -->
+## 2026-12-21
+- Created PLAN_002: Measurement v2. Noise profiling, per-frequency uncertainty, region-aware analysis, smart sweep, alternative excitations (pink, multitone, music-like) gated by evidence. Decisions: music source is Claude's pick (procedurally generated music-like excitation, plus optional user files; no bundled copyrighted tracks). Music-as-reference is adopted only if the data shows it is worth the longer time; otherwise the smart sweep is the default.
+- Superseded PLAN_001 (platform delivered; remaining M3/M4 items carried forward in PLAN_002).

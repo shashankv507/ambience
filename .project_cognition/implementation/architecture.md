@@ -1,6 +1,6 @@
 ---
 updated: 2026-12-19
-active_plan: plan_001
+active_plan: plan_002
 ---
 # Architecture
 

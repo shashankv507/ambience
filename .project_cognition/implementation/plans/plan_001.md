@@ -1,7 +1,7 @@
 ---
 id: PLAN_001
 created: 2026-12-19
-status: ACTIVE
+status: SUPERSEDED
 based_on: problem_statement v1
 supersedes: —
 ---
