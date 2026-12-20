@@ -1,0 +1,42 @@
+package dev.ambience.app.measure
+
+import dev.ambience.acoustics.measure.QualityReport
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class LevelCheckTest {
+    private val centers = listOf("31.5", "63.0", "125.0", "250.0", "500.0", "1000.0", "2000.0", "4000.0", "8000.0", "16000.0")
+
+    private fun report(peak: Double, vararg snr: Double, clip: Double = 0.0) = QualityReport(
+        peakDbfs = peak, clipFraction = clip, irSnrDb = 50.0,
+        bandSnrDb = centers.zip(snr.toList()).toMap(),
+    )
+
+    /** Phone speaker: nothing below ~250 Hz at any volume, midrange rises with volume. */
+    private fun phone(gain: Double) = report(-30.0 + gain, 2.0, 1.0, 3.0, 15.0 + gain, 22.0 + gain, 28.0 + gain, 30.0 + gain, 26.0 + gain, 18.0 + gain, 5.0)
+
+    @Test fun `phone speaker reaches good before clipping`() {
+        assertEquals(LevelVerdict.TOO_QUIET, LevelCheck.judge(phone(0.0), phoneSpeaker = true).verdict)
+        val good = LevelCheck.judge(phone(12.0), phoneSpeaker = true)
+        assertEquals(LevelVerdict.GOOD, good.verdict)
+        assertEquals(250.0, good.lowestBandHz!!, 0.0)
+        assertNotNull(good.rangeNote)
+        assertEquals(LevelVerdict.TOO_LOUD, LevelCheck.judge(phone(30.0), phoneSpeaker = true).verdict)
+    }
+
+    @Test fun `full-range speaker is still judged on the bass`() {
+        val quiet = LevelCheck.judge(report(-20.0, 10.0, 18.0, 24.0, 30.0, 34.0, 35.0, 34.0, 30.0, 25.0, 10.0))
+        assertEquals(LevelVerdict.TOO_QUIET, quiet.verdict)
+        assertEquals(63.0, quiet.lowestBandHz!!, 0.0)
+        val good = LevelCheck.judge(report(-8.0, 20.0, 30.0, 36.0, 42.0, 46.0, 47.0, 46.0, 42.0, 37.0, 20.0))
+        assertEquals(LevelVerdict.GOOD, good.verdict)
+        assertNull(good.rangeNote)
+    }
+
+    @Test fun `clipping and silence win over band levels`() {
+        assertEquals(LevelVerdict.TOO_LOUD, LevelCheck.judge(phone(12.0).copy(clipFraction = 1e-3)).verdict)
+        assertEquals(LevelVerdict.NO_SIGNAL, LevelCheck.judge(phone(12.0).copy(irSnrDb = 5.0)).verdict)
+    }
+}

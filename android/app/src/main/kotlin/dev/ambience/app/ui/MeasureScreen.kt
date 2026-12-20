@@ -111,8 +111,9 @@ private fun LevelStep(vm: MeasureViewModel, ui: MeasureUi) {
         LevelVerdict.TOO_QUIET -> "Level: too quiet"; LevelVerdict.NO_SIGNAL -> "No test sound detected"
     }) {
         Text(lvl.detail, modifier = Modifier.padding(top = 8.dp))
-        Text("Peak ${"%.0f".format(lvl.peakDbfs)} dBFS" + (lvl.bassSnrDb?.let { " · bass above noise ${"%.0f".format(it)} dB" } ?: ""),
-            style = MaterialTheme.typography.bodySmall)
+        lvl.rangeNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
+        val low = lvl.lowSnrDb?.let { s -> " · above noise from ${"%.0f".format(lvl.lowestBandHz)} Hz: ${"%.0f".format(s)} dB" } ?: ""
+        Text("Peak ${"%.0f".format(lvl.peakDbfs)} dBFS$low", style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
             OutlinedButton(vm::checkLevel, enabled = ui.busy == null) { Text("Test again") }
             Button({ vm.goTo(Step.POSITIONS) }, enabled = ui.busy == null && lvl.verdict != LevelVerdict.NO_SIGNAL && lvl.verdict != LevelVerdict.TOO_LOUD) {

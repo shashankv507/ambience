@@ -57,7 +57,7 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
         val m = withContext(Dispatchers.Default) {
             MeasurementSession(SessionConfig(excitation = Sweeps.LEVEL_CHECK)).process(rec.samples, rec.fs)
         }
-        _ui.update { it.copy(step = Step.LEVEL, level = judgeLevel(m.quality)) }
+        _ui.update { it.copy(step = Step.LEVEL, level = LevelCheck.judge(m.quality, phoneSpeaker = device.kind == "speaker")) }
     }
 
     fun measurePosition() = run("Measuring position ${session.measurements.size + 1}…") {

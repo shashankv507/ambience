@@ -23,6 +23,7 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     implementation(project(":engine"))
     implementation(project(":data"))
     implementation(project(":audio"))
