@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ambience.acoustics.io.Wav
-import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.response.PowerAverage
 import dev.ambience.acoustics.session.Measurement
 import dev.ambience.acoustics.session.MeasurementSession
@@ -54,7 +53,7 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<MeasureUi> = _ui
 
     fun checkLevel() = run("Playing a short test sweep…") {
-        val rec = sweep(Sweeps.LEVEL_CHECK, bypass = true)
+        val rec = sweep(Sweeps.LEVEL_CHECK.signal(), Sweeps.LEVEL_CHECK.fs, bypass = true)
         val m = withContext(Dispatchers.Default) {
             MeasurementSession(SessionConfig(excitation = Sweeps.LEVEL_CHECK)).process(rec.samples, rec.fs)
         }
@@ -67,9 +66,11 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun measurePosition() = run("Measuring position ${session.measurements.size + 1}…") {
-        val rec = sweep(Sweeps.MEASUREMENT, bypass = true)
+        val seq = Sweeps.MEASUREMENT_SEQUENCE
+        val rec = sweep(seq.signal(), seq.fs, bypass = true)
         val label = "Position ${session.measurements.size + 1}"
-        val m = withContext(Dispatchers.Default) { session.process(rec.samples, rec.fs, label) }
+        val m = withContext(Dispatchers.Default) { session.processSequence(rec.samples, rec.fs, seq, label) }
+        android.util.Log.i("Ambience", "$label: sweeps=${m.quality.sweeps} spread=${m.quality.repeatRmsDb} delay=${m.quality.delayS} issues=${m.quality.issues}")
         save(rec, label)
         session.add(m)
         refreshPositions()
@@ -108,10 +109,11 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
         val tone = p.tone?.filters?.takeIf { it.filters.isNotEmpty() }
         val layers = listOfNotNull(Layers.correction(p.correction), tone?.let { Layers.tone(it) })
         val curve = Chain.combine(ChainConfig(layers, state.safety))
-        val rec = sweep(Sweeps.MEASUREMENT, bypass = false, config = DynamicsProcessingRenderer(nBands = state.bandCount).render(curve))
+        val seq = Sweeps.MEASUREMENT_SEQUENCE
+        val rec = sweep(seq.signal(), seq.fs, bypass = false, config = DynamicsProcessingRenderer(nBands = state.bandCount).render(curve))
         save(rec, "Verification")
         val v = withContext(Dispatchers.Default) {
-            val m = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT)).process(rec.samples, rec.fs, "Verification")
+            val m = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT)).processSequence(rec.samples, rec.fs, seq, "Verification")
             val after = PowerAverage.combine(listOf(m.response))
             val result = Verification.verify(p, after, includeTone = tone != null)
             val toneCheck = p.tone?.takeIf { tone != null }?.let { t ->
@@ -141,12 +143,12 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
 
     // -- internals ---------------------------------------------------------------
 
-    private suspend fun sweep(sweep: LogSweep, bypass: Boolean, config: BandEqConfig? = null): Recording {
+    private suspend fun sweep(signal: DoubleArray, fs: Int, bypass: Boolean, config: BandEqConfig? = null): Recording {
         val override = config ?: if (bypass) BandEqConfig.bypass(graph.active.value.bands.limiter) else null
         graph.setOverride(override)
         try {
             delay(400) // let the service apply the override before the sweep starts
-            return io.playAndRecord(sweep.signal(), sweep.fs, tailS = Sweeps.TAIL_S) { lvl -> _ui.update { it.copy(input = lvl) } }
+            return io.playAndRecord(signal, fs, tailS = Sweeps.TAIL_S) { lvl -> _ui.update { it.copy(input = lvl) } }
         } finally {
             graph.setOverride(null)
             _ui.update { it.copy(input = null) }

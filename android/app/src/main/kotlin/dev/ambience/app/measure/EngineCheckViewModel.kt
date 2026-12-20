@@ -71,7 +71,8 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun analyze(a: Recording, b: Recording, c: Recording, test: BandEqConfig): Pair<EngineCheckResult, Double> {
-        fun response(r: Recording) = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT)).process(r.samples, r.fs).response
+        fun response(r: Recording) = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT))
+            .processSequence(r.samples, r.fs, Sweeps.MEASUREMENT_SEQUENCE).response
         val ra = response(a); val rb = response(b); val rc = response(c)
         val f = ra.freqs
         val rcI = rc.interpolate(f).db
@@ -88,7 +89,7 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
         graph.setOverride(config)
         try {
             delay(600) // let the service push the config before the sweep starts
-            val s = Sweeps.MEASUREMENT
+            val s = Sweeps.MEASUREMENT_SEQUENCE // warm-up + averaged pair: steadier than one cold sweep
             return io.playAndRecord(s.signal(), s.fs, tailS = Sweeps.TAIL_S) { }
         } finally {
             graph.setOverride(null)

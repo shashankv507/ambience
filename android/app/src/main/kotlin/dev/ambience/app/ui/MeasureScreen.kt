@@ -92,7 +92,8 @@ private fun PrepareStep(vm: MeasureViewModel, ui: MeasureUi) {
                 "• Set the speaker's own settings (EQ/mode switches, level knob) the way you normally use them, and keep them there.\n" +
                 "• Turn off Samsung sound effects (Settings → Sounds and vibration → Sound quality and effects: Dolby Atmos, Equaliser).\n" +
                 "• Quiet room: no fans, no talking. Ambience pauses its own EQ during each sweep.\n" +
-                "• Start with the volume low: the test is a rising whistle from deep bass to treble.",
+                "• Start with the volume low: the test is a rising whistle from deep bass to treble.\n" +
+                "• Each spot plays a short warm-up and two full sweeps (about 20 s); keep the phone still until they finish.",
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp),
         )
         Text("Microphone: ${ui.micDescription}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
@@ -150,7 +151,8 @@ private fun PositionsStep(vm: MeasureViewModel, ui: MeasureUi) {
                     Column(Modifier.weight(1f)) {
                         Text("${p.label}: " + if (p.ok) "good" else "check", style = MaterialTheme.typography.bodyMedium)
                         val delay = p.quality.delayS?.let { " · delay ${"%.0f".format(it * 1000)} ms" } ?: ""
-                        Text("SNR ${"%.0f".format(p.quality.irSnrDb)} dB$delay", style = MaterialTheme.typography.bodySmall)
+                        val repeat = p.quality.repeatRmsDb?.let { " · ${p.quality.sweeps} sweeps agree within ${"%.1f".format(it)} dB" } ?: ""
+                        Text("SNR ${"%.0f".format(p.quality.irSnrDb)} dB$delay$repeat", style = MaterialTheme.typography.bodySmall)
                         p.quality.issues.forEach { Text(it, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall) }
                     }
                     TextButton({ vm.removePosition(p.label) }, enabled = ui.busy == null) { Text("Remove") }

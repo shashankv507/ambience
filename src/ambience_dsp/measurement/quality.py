@@ -32,6 +32,8 @@ class QualityReport:
     band_snr_db: dict[float, float] = field(default_factory=dict)
     delay_s: float | None = None
     issues: tuple[str, ...] = ()
+    sweeps: int = 1                       # sweeps averaged into this measurement
+    repeat_rms_db: float | None = None    # spread between those sweeps (None for one sweep)
 
     @property
     def ok(self) -> bool:
@@ -48,7 +50,7 @@ class QualityReport:
         return cls(
             d["peak_dbfs"], d["clip_fraction"], d["ir_snr_db"],
             {float(k): v for k, v in d.get("band_snr_db", {}).items()},
-            d.get("delay_s"), tuple(d.get("issues", ())),
+            d.get("delay_s"), tuple(d.get("issues", ())), int(d.get("sweeps", 1)), d.get("repeat_rms_db"),
         )
 
 
@@ -149,6 +151,12 @@ def assess(recording: np.ndarray, ir: ImpulseResponse, fs: int, pre_silence_s: f
     else:
         bands = band_snr_db(recording[arrival: arrival + int(1.0 * fs) * 4], noise, fs)
 
+    return QualityReport(pk, clip, snr, bands, ir.delay_s, quality_issues(pk, clip, snr, bands, thresholds, correction_band))
+
+
+def quality_issues(pk: float, clip: float, snr: float, bands: dict[float, float], thresholds: QualityThresholds,
+                   correction_band: tuple[float, float] = (20, 300), repeat_rms_db: float | None = None) -> tuple[str, ...]:
+    """User-facing problems with a measurement, in the order they should be fixed."""
     issues: list[str] = []
     if clip > thresholds.max_clip_fraction:
         issues.append(f"Recording clipped ({clip:.2%} of samples). Lower the playback or input level.")
@@ -159,4 +167,6 @@ def assess(recording: np.ndarray, ir: ImpulseResponse, fs: int, pre_silence_s: f
     weak = [fc for fc, v in bands.items() if correction_band[0] <= fc <= correction_band[1] and v < thresholds.min_band_snr_db]
     if weak:
         issues.append("Bass measurement is noisy at " + ", ".join(f"{fc:g} Hz" for fc in weak) + ".")
-    return QualityReport(pk, clip, snr, bands, ir.delay_s, tuple(issues))
+    if repeat_rms_db is not None and repeat_rms_db > thresholds.max_repeat_rms_db:
+        issues.append(f"Repeated sweeps disagree ({repeat_rms_db:.1f} dB). Keep the phone still and the room quiet.")
+    return tuple(issues)

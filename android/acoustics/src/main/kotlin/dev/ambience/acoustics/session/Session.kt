@@ -17,7 +17,9 @@ import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.Quality
 import dev.ambience.acoustics.measure.QualityReport
 import dev.ambience.acoustics.measure.QualityThresholds
+import dev.ambience.acoustics.measure.SweepSequence
 import dev.ambience.acoustics.response.Averager
+import dev.ambience.acoustics.response.FractionalOctave
 import dev.ambience.acoustics.response.MicCalibration
 import dev.ambience.acoustics.response.PowerAverage
 import dev.ambience.acoustics.response.RoomEqSmoothing
@@ -32,6 +34,7 @@ import dev.ambience.acoustics.target.Targets
 import dev.ambience.dsp.Grid
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import kotlin.math.log10
 
 data class SessionConfig(
     val excitation: LogSweep = LogSweep(),
@@ -76,6 +79,35 @@ class MeasurementSession(
         val ir = ex.extractIr(rec, config.irLengthS)
         val quality = Quality.assess(rec, ir, ex.fs, ex.preSilenceS, config.thresholds, sweep = ex)
         var resp = Spectrum.irToResponse(ir, freqs, config.window)
+        calibration?.let { resp = it.apply(resp) }
+        return Measurement(label, ir, resp, quality)
+    }
+
+    /**
+     * One position measured with repeated sweeps in one playback ([SweepSequence]; Python `add_sequence`).
+     * Coherent IR average when arrivals coincide, else power average of per-sweep responses.
+     */
+    fun processSequence(recording: DoubleArray, fs: Int, sequence: SweepSequence,
+                        label: String = "Position ${_measurements.size + 1}"): Measurement {
+        val sw = sequence.sweep
+        require(fs == sw.fs) { "recording rate $fs Hz differs from sweep rate ${sw.fs} Hz" }
+        val mean = recording.average()
+        val rec = DoubleArray(recording.size) { recording[it] - mean }
+        val segs = sequence.segments(rec)
+        val irs = segs.map { sw.extractIr(it, config.irLengthS) }
+        val qs = segs.indices.map { Quality.assess(segs[it], irs[it], sw.fs, sw.preSilenceS, config.thresholds, sweep = sw) }
+        val perSweep = irs.map { Spectrum.irToResponse(it, freqs, config.window) }
+        val spread = if (irs.size > 1) SweepSequence.repeatSpreadDb(perSweep.map { FractionalOctave(12.0).apply(it) }) else null
+        val avgIr = SweepSequence.coherentAverage(irs)
+        val gain = if (avgIr != null) 10 * log10(irs.size.toDouble()) else 0.0
+        val bands = qs[0].bandSnrDb.keys.associateWith { k -> qs.map { it.bandSnrDb[k] ?: Double.NaN }.average() + gain }
+        val pk = qs.maxOf { it.peakDbfs }
+        val clip = qs.maxOf { it.clipFraction }
+        val ir = avgIr ?: irs[0]
+        val snr = if (avgIr != null) Quality.irSnrDb(avgIr) else qs.map { it.irSnrDb }.average()
+        val issues = Quality.issues(pk, clip, snr, bands.mapKeys { it.key.toDouble() }, config.thresholds, repeatRmsDb = spread)
+        val quality = QualityReport(pk, clip, snr, bands, ir.delayS, issues, irs.size, spread)
+        var resp = if (avgIr != null) Spectrum.irToResponse(avgIr, freqs, config.window) else PowerAverage.combine(perSweep)
         calibration?.let { resp = it.apply(resp) }
         return Measurement(label, ir, resp, quality)
     }

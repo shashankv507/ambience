@@ -2,6 +2,7 @@ package dev.ambience.app.measure
 
 import dev.ambience.acoustics.analysis.Finding
 import dev.ambience.acoustics.measure.LogSweep
+import dev.ambience.acoustics.measure.SweepSequence
 import dev.ambience.acoustics.measure.QualityReport
 import dev.ambience.audio.InputLevel
 import dev.ambience.dsp.FilterSet
@@ -94,6 +95,8 @@ data class MeasureUi(
 object Sweeps {
     val LEVEL_CHECK = LogSweep(durationS = 2.0, preSilenceS = 0.7, postSilenceS = 0.8)
     val MEASUREMENT = LogSweep(durationS = 5.0, preSilenceS = 1.0, postSilenceS = 1.5)
+    /** Warm-up + 2 sweeps in one playback (~19 s): Bluetooth start-up hits only the warm-up, and the pair is averaged. */
+    val MEASUREMENT_SEQUENCE = SweepSequence(MEASUREMENT, repeats = 2)
     const val TAIL_S = 1.0
     const val RECOMMENDED_POSITIONS = 4
 }

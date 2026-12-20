@@ -29,6 +29,8 @@ data class QualityReport(
     @SerialName("band_snr_db") val bandSnrDb: Map<String, Double> = emptyMap(),
     @SerialName("delay_s") val delayS: Double? = null,
     val issues: List<String> = emptyList(),
+    val sweeps: Int = 1,
+    @SerialName("repeat_rms_db") val repeatRmsDb: Double? = null,
 ) {
     val ok: Boolean get() = issues.isEmpty()
 }
@@ -109,6 +111,15 @@ object Quality {
         val noise = recording.copyOfRange(0, min(max(arrival - guard, 0), recording.size))
         val bands = if (sweep != null) sweptBandSnrDb(recording, arrival, noise, fs, sweep) else
             bandSnrDb(recording.copyOfRange(min(arrival, recording.size), min(arrival + fs * 4, recording.size)), noise, fs)
+        return QualityReport(pk, clip, snr, bands.mapKeys { (k, _) -> k.toString() }, ir.delayS,
+            issues(pk, clip, snr, bands, thresholds, correctionBand))
+    }
+
+    /** User-facing problems with a measurement, in the order they should be fixed. */
+    fun issues(
+        pk: Double, clip: Double, snr: Double, bands: Map<Double, Double>, thresholds: QualityThresholds,
+        correctionBand: Pair<Double, Double> = 20.0 to 300.0, repeatRmsDb: Double? = null,
+    ): List<String> {
         val issues = mutableListOf<String>()
         if (clip > thresholds.maxClipFraction) {
             issues += "Recording clipped (${"%.2f".format(clip * 100)}% of samples). Lower the playback or input level."
@@ -119,7 +130,10 @@ object Quality {
         }
         val weak = bands.filter { (fc, v) -> fc >= correctionBand.first && fc <= correctionBand.second && v < thresholds.minBandSnrDb }.keys
         if (weak.isNotEmpty()) issues += "Bass measurement is noisy at " + weak.joinToString { "${fmtG(it)} Hz" } + "."
-        return QualityReport(pk, clip, snr, bands.mapKeys { (k, _) -> k.toString() }, ir.delayS, issues)
+        if (repeatRmsDb != null && repeatRmsDb > thresholds.maxRepeatRmsDb) {
+            issues += "Repeated sweeps disagree (${"%.1f".format(repeatRmsDb)} dB). Keep the phone still and the room quiet."
+        }
+        return issues
     }
 
     private fun fmtG(v: Double) = if (v == Math.floor(v)) v.toLong().toString() else v.toString()

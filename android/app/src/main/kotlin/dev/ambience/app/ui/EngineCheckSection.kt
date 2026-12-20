@@ -68,7 +68,7 @@ internal fun EngineCheckSection(outputName: String) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Play test sweeps?") },
-            text = { Text("About 20 seconds of rising tones on $outputName. Set a moderate volume first.") },
+            text = { Text("About a minute of rising tones on $outputName (three groups of three sweeps). Set a moderate volume first.") },
             confirmButton = { TextButton({ confirm = false; vm.run() }) { Text("Play") } },
             dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
         )

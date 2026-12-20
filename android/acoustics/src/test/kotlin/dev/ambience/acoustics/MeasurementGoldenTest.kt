@@ -15,6 +15,7 @@ import dev.ambience.acoustics.io.Wav
 import dev.ambience.acoustics.math.Peaks
 import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.Quality
+import dev.ambience.acoustics.measure.SweepSequence
 import dev.ambience.acoustics.response.FractionalOctave
 import dev.ambience.acoustics.response.Mean
 import dev.ambience.acoustics.response.PowerAverage
@@ -74,6 +75,28 @@ class MeasurementGoldenTest {
             bands.forEach { (k, v) -> assertEquals("band $k", v.jsonPrimitive.double, q.bandSnrDb.entries.first { it.key.toDouble() == k.toDouble() }.value, 1e-6) }
             assertEquals(gq.list("issues").size, q.issues.size)
         }
+    }
+
+    @Test fun repeatedSweepSequence() {
+        val gs = g.obj("sequence")
+        val seq = Documents.json.decodeFromJsonElement(SweepSequence.serializer(), gs.getValue("params"))
+        assertEquals(gs.int("signal_length"), seq.signal().size)
+        val rec = Wav.read(File(dir, "measurement/" + gs.getValue("wav").jsonPrimitive.content).readBytes()).samples
+        assertEquals(gs.list("segment_lengths").map { it.jsonPrimitive.int }, seq.segments(rec).map { it.size })
+        val m = MeasurementSession(SessionConfig(excitation = sweep)).processSequence(rec, sweep.fs, seq)
+        assertEquals(gs.int("peak_index"), m.ir.peakIndex)
+        assertEquals(gs.num("delay_s"), m.ir.delayS!!, 1e-12)
+        assertClose(gs.arr("ir_head"), m.ir.samples.copyOf(2400), 1e-7 * abs(m.ir.samples[m.ir.peakIndex]), "averaged ir")
+        assertClose(gs.arr("response_db"), m.response.db, 1e-6, "sequence response")
+        val q = gs.obj("quality")
+        assertEquals(q.int("sweeps"), m.quality.sweeps)
+        assertEquals(q.num("repeat_rms_db"), m.quality.repeatRmsDb!!, 1e-6)
+        assertEquals(q.num("ir_snr_db"), m.quality.irSnrDb, 1e-6)
+        assertEquals(q.num("peak_dbfs"), m.quality.peakDbfs, 1e-9)
+        q.obj("band_snr_db").forEach { (k, v) ->
+            assertEquals("band $k", v.jsonPrimitive.double, m.quality.bandSnrDb.entries.first { it.key.toDouble() == k.toDouble() }.value, 1e-6)
+        }
+        assertEquals(q.list("issues").size, m.quality.issues.size)
     }
 
     @Test fun responsesAndAverage() {

@@ -24,7 +24,7 @@ from ambience_dsp.core import FrequencyResponse, jsonable
 from ambience_dsp.filters import HIGH_SHELF, PEAKING, FilterSet, FilterSpec
 from ambience_dsp.fitting import FitConstraints, PeqFitter, TonalSettings, fit_tone, tonal_constraints
 from ambience_dsp.io.wav import read_wav, write_wav
-from ambience_dsp.measurement import LogSweep, assess
+from ambience_dsp.measurement import LogSweep, SweepSequence, assess
 from ambience_dsp.response import FractionalOctave, PowerAverage, RoomEqSmoothing, TimeWindow, ir_to_response
 from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints, verify_tone
 from ambience_dsp.sim import SimMode, SimulatedRoom, simulate_recording
@@ -88,12 +88,27 @@ def main() -> None:
     corrected = colored.with_magnitude(colored.magnitude_db + both_db - 1.5, stage="corrected")
     tone_check = verify_tone(SimpleNamespace(tone=tone), corrected)
 
+    # Repeated sweeps in one playback (warm-up + 3), noisy, with Bluetooth latency.
+    seq = SweepSequence(SWEEP, repeats=3)
+    seq_path = out / "measurement" / "sequence.wav"
+    write_wav(seq_path, simulate_recording(ROOM, np.r_[seq.signal(), np.zeros(SWEEP.fs)], delay_s=DELAY_S, gain_db=-12,
+                                           noise_dbfs=-60, seed=11), SWEEP.fs)
+    seq_rec, _ = read_wav(seq_path)
+    sm = MeasurementSession(SessionConfig(excitation=SWEEP)).add_sequence(seq_rec, SWEEP.fs, seq)
+    sq = sm.quality
+
     ir0 = session.measurements[0].ir
     rng = np.random.default_rng(3)
     data = {
         "sweep": {"params": SWEEP.to_dict(), "body_head": SWEEP.sweep()[:2000], "body_length": SWEEP.sweep().size,
                   "signal_length": SWEEP.signal().size},
         "delay_s": DELAY_S,
+        "sequence": {"params": seq.to_dict(), "wav": seq_path.name, "signal_length": seq.signal().size,
+                     "segment_lengths": [x.size for x in seq.segments(seq_rec)], "response_db": sm.response.magnitude_db,
+                     "ir_head": sm.ir.samples[:2400], "peak_index": sm.ir.peak_index, "delay_s": sm.ir.delay_s,
+                     "quality": {"peak_dbfs": sq.peak_dbfs, "ir_snr_db": sq.ir_snr_db, "sweeps": sq.sweeps,
+                                 "repeat_rms_db": sq.repeat_rms_db, "issues": list(sq.issues),
+                                 "band_snr_db": {str(k): v for k, v in sq.band_snr_db.items()}}},
         "freqs": freqs,
         "positions": positions,
         "window": {"left_s": TimeWindow().left_s, "right_s": TimeWindow().right_s, "taper": TimeWindow().taper},

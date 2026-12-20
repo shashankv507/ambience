@@ -59,6 +59,7 @@ Package layout, domain model and the full list of extension points: see `plans/p
 | Separate broad "tone correction" layer above the room-mode region | Fixes speaker coloration and balance without chasing position-specific comb filtering | ADR_006 |
 | One custom-EQ editor (Simple 5/10/15/31 faders ↔ Advanced free bands) on an interactive graph, with live preview via a style-layer override | Edit what you hear, hear it while editing, safety layers stay in the chain | ADR_007 |
 | On-device engine check (step vs blended bands) before trusting the renderer model | OEM engines may differ; a measurement replaces the assumption | ADR_008 |
+| Warm-up + repeated sweeps in one playback, coherently averaged | Bluetooth start-up corrupts a cold sweep; repeats give SNR and a consistency check | ADR_009 |
 
 ## Constraints
 - Never boost dips; total boost capped (default +3 dB); headroom applied automatically; limiter always on.
@@ -90,4 +91,5 @@ Package layout, domain model and the full list of extension points: see `plans/p
   - Band SNR is now measured while the sweep is in each octave (`swept_band_snr_db`). The old fixed 4 s window understated every band by about 8–13 dB, and above about 5 kHz it saw silence (it read 0 dB), which hurt the level check (2 s sweep).
   - The tone band is capped at 5 kHz without a mic calibration.
   - Engine check (ADR_008) run on the S25 Ultra → TD-17 → Thump. At Android's default 10 ms frame, DynamicsProcessing smeared bass cuts up to about 170 Hz (a 50 Hz cut acted at 70–150 Hz). An 80 ms frame places them correctly and adds about 85 ms of delay. The default `engine_frame_ms` is now 80.
+  - Repeated-sweep measurement (ADR_009): every position, verification and engine-check phase is warm-up + 2 sweeps, averaged; quality reports sweep agreement.
   - 109 Python and 46 Kotlin tests pass.
