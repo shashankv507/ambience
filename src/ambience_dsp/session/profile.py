@@ -8,11 +8,12 @@ import numpy as np
 
 from ..analysis.room import RoomInfo
 from ..analysis.runner import AnalysisReport
-from ..chain.layers import FilterLayer, correction_layer
+from ..chain.layers import FilterLayer, correction_layer, tone_layer
 from ..core.serialization import jsonable, serializable
 from ..core.types import FrequencyResponse
 from ..filters import FilterSet
 from ..fitting.constraints import FitConstraints
+from ..fitting.tonal import ToneCorrection
 
 
 @serializable
@@ -35,9 +36,13 @@ class RoomProfile:
     device: Mapping[str, Any] = field(default_factory=dict)
     room: RoomInfo | None = None
     calibration_id: str | None = None
+    tone: ToneCorrection | None = None   # broad correction above the modal region (ADR_006)
 
     def layer(self, strength: float = 1.0) -> FilterLayer:
         return correction_layer(self.correction, strength)
+
+    def tone_layer(self, strength: float = 1.0) -> FilterLayer | None:
+        return tone_layer(self.tone.filters, strength) if self.tone and len(self.tone.filters) else None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -47,6 +52,7 @@ class RoomProfile:
             "fit_metrics": dict(self.fit_metrics), "predicted": self.predicted.to_dict(), "positions": self.positions,
             "excitation": dict(self.excitation), "device": dict(self.device),
             "room": self.room.to_dict() if self.room else None, "calibration_id": self.calibration_id,
+            "tone": self.tone.to_dict() if self.tone else None,
         }
 
     @classmethod
@@ -57,4 +63,5 @@ class RoomProfile:
             AnalysisReport.from_dict(d["report"]), d.get("fit_metrics", {}), FrequencyResponse.from_dict(d["predicted"]),
             int(d.get("positions", 0)), d.get("excitation", {}), d.get("device", {}),
             RoomInfo.from_dict(d["room"]) if d.get("room") else None, d.get("calibration_id"),
+            ToneCorrection.from_dict(d["tone"]) if d.get("tone") else None,
         )

@@ -38,6 +38,30 @@ data class ProfileResult(
     val metrics: Map<String, Double>,
     val filters: FilterSet,
     val lowLimitHz: Double?,
+    /** Top of the room-mode (boom) region the room correction covers. */
+    val upperHz: Double,
+    val tone: ToneResult?,
+)
+
+/** The broad tone layer above the boom region (ADR_006), on 1/3-octave smoothing. */
+data class ToneResult(
+    val measured: Curve,
+    val target: Curve,
+    val predicted: Curve,
+    val filters: FilterSet,
+    val metrics: Map<String, Double>,
+    val fMinHz: Double,
+    val fMaxHz: Double,
+)
+
+data class ToneCheck(
+    val before: Curve,
+    val after: Curve,
+    val predicted: Curve,
+    val rmsBeforeDb: Double,
+    val rmsAfterDb: Double,
+    val predictionErrorDb: Double,
+    val improved: Boolean,
 )
 
 data class VerifyResult(
@@ -48,6 +72,7 @@ data class VerifyResult(
     val peakRmsAfterDb: Double,
     val predictionErrorDb: Double,
     val improved: Boolean,
+    val tone: ToneCheck?,
 )
 
 data class MeasureUi(

@@ -90,4 +90,15 @@ data class RoomProfileDoc(
     val report: ReportDoc = ReportDoc(),
     @SerialName("fit_metrics") val fitMetrics: Map<String, Double> = emptyMap(),
     val positions: Int = 0,
+    /** Broad tone correction above the room-mode region (ADR_006); absent in older profiles. */
+    val tone: ToneDoc? = null,
+)
+
+@Serializable
+data class ToneDoc(
+    val filters: FilterSet,
+    val measured: ResponseDoc,
+    @SerialName("target_db") val targetDb: List<Double>,
+    val predicted: ResponseDoc,
+    val metrics: Map<String, Double> = emptyMap(),
 )

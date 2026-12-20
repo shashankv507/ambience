@@ -56,10 +56,11 @@ Package layout, domain model and the full list of extension points: see `plans/p
 | Python reference first, C++ core for Android, tested against Python | Validate the algorithms quickly; one source of truth | ADR_003 |
 | ESS as the main measurement method | Robust to delay, separates distortion | ADR_004 |
 | Control-path DSP in Kotlin (JVM, golden-tested); C++ only for real-time paths | Faster iteration; microsecond-scale maths doesn't need native code | ADR_005 |
+| Separate broad "tone correction" layer above the room-mode region | Fixes speaker coloration and balance without chasing position-specific comb filtering | ADR_006 |
 
 ## Constraints
 - Never boost dips; total boost capped (default +3 dB); headroom applied automatically; limiter always on.
-- Correction range by default 20–300 Hz (up to the Schroeder frequency).
+- Room (boom) correction range by default 20–300 Hz (up to the Schroeder frequency). Above it, only the broad tone layer (ADR_006): 1/3-octave smoothing, ≤5 filters, Q ≤ 2, boosts ≤ +2 dB.
 - Measurement must not depend on output delay or route.
 
 ## Current State
@@ -78,3 +79,7 @@ Package layout, domain model and the full list of extension points: see `plans/p
     - Still to confirm: a listening A/B by the user.
   - Deviations from PLAN_001 M1: JSON file store instead of Room DB (simpler, same format as the Python tools); session broadcast receiver registered dynamically in the service (Android 8+ doesn't deliver these implicit broadcasts to manifest receivers); no Hilt (manual AppGraph); quick settings tile deferred to M3.
 - Open technical question for M1: does AOSP DynamicsProcessing apply band gains as steps or interpolate between bands? The renderer assumes steps; check on a device and adjust `BandEqConfig.reconstruct_db` if needed.
+- 2026-12-20: **M2 in-app measurement built** (`:acoustics` pure-JVM port of the measurement pipeline, matching Python at ≤1e-6 per stage; `:audio` with AudioTrack playback and UNPROCESSED/VOICE_RECOGNITION recording; wizard in Rooms; an override channel in AppGraph so the service stays the only engine owner during sweeps).
+  - The level check judges the speaker's own range: the lowest octave within 20 dB of its strongest band, not always 63/125 Hz. Phone speakers could never pass the old rule.
+  - Tone correction layer (ADR_006) in Python, Kotlin, profile documents, setups (`tone_enabled`/`tone_strength`), the Home slider, the wizard result and verification. 91 Python and 34 Kotlin tests pass.
+  - Pending: the first real measurement by the user (TD-17 → Thump, and the phone speaker), then the drum-path export.

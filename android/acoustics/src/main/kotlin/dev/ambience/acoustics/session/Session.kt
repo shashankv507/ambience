@@ -11,6 +11,8 @@ import dev.ambience.acoustics.core.ImpulseResponse
 import dev.ambience.acoustics.fit.FitConstraints
 import dev.ambience.acoustics.fit.Fitter
 import dev.ambience.acoustics.fit.PeqFitter
+import dev.ambience.acoustics.fit.TonalSettings
+import dev.ambience.acoustics.fit.Tonal
 import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.Quality
 import dev.ambience.acoustics.measure.QualityReport
@@ -104,6 +106,8 @@ class MeasurementSession(
         report: AnalysisReport = analyze(),
         followSpeakerRolloff: Boolean = true,
         useAnalysisLimits: Boolean = true,
+        /** Null skips the tone layer (room-mode correction only). */
+        tone: TonalSettings? = TonalSettings(),
     ): RoomProfile {
         val c = if (useAnalysisLimits) deriveConstraints(report, constraints) else constraints
         val cutoff = report.lowCutoffHz
@@ -111,9 +115,11 @@ class MeasurementSession(
         val measured = config.fitSmoother.apply(average())
         val targetDb = Targets.align(t.evaluate(measured.freqs), measured, config.analysis.referenceBand)
         val result = fitter.fit(measured, targetDb, c)
+        val avg = average()
+        val toneFit = tone?.let { Tonal.fit(avg, t.evaluate(avg.freqs), result.filters, c, it) }
         return RoomProfile(
             name, Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(), measured, targetDb, t, result.filters, c,
-            report, result.metrics, result.predicted, _measurements.size, config.excitation, device, room, calibration?.micId,
+            report, result.metrics, result.predicted, _measurements.size, config.excitation, device, room, calibration?.micId, toneFit,
         )
     }
 }

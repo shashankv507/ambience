@@ -33,6 +33,8 @@ data class DeviceSetup(
     @SerialName("profile_id") val profileId: String? = null,
     @SerialName("correction_enabled") val correctionEnabled: Boolean = true,
     @SerialName("correction_strength") val correctionStrength: Double = 1.0,
+    @SerialName("tone_enabled") val toneEnabled: Boolean = true,
+    @SerialName("tone_strength") val toneStrength: Double = 1.0,
     @SerialName("protection_hz") val protectionHz: Double? = null,
 )
 

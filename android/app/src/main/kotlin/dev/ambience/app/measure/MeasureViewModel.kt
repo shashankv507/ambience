@@ -78,7 +78,11 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(step = Step.RESULT, verify = null, savedProfileId = null, result = ProfileResult(
                 p.name, Curve(f, p.measured.db), Curve(f, p.targetDb), Curve(f, p.predicted.db), p.report.findings,
-                p.fitMetrics, p.correction, p.constraints.lowLimitHz))
+                p.fitMetrics, p.correction, p.constraints.lowLimitHz, p.constraints.fMax, p.tone?.let { t ->
+                    val tf = t.measured.freqs
+                    ToneResult(Curve(tf, t.measured.db), Curve(tf, t.targetDb), Curve(tf, t.predicted.db), t.filters, t.metrics,
+                        t.constraints.fMin, t.constraints.fMax)
+                }))
         }
     }
 
@@ -86,26 +90,39 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
     fun saveProfile() = run("Saving…") {
         val p = profile ?: return@run
         val stored = graph.repository.importProfile(p.toDocument())
-        graph.repository.updateSetup(device.key) { it.copy(profileId = stored.id, correctionEnabled = true) }
+        graph.repository.updateSetup(device.key) { it.copy(profileId = stored.id, correctionEnabled = true, toneEnabled = true) }
         _ui.update { it.copy(savedProfileId = stored.id) }
     }
 
-    /** Re-measures at the main position with only the correction active and compares with the prediction. */
+    /** Re-measures at the main position with only the room and tone corrections active, and compares with the predictions. */
     fun verify() = run("Checking the correction…") {
         val p = profile ?: return@run
         ensureEngineAttached()
         val state = graph.repository.state.value
-        val curve = Chain.combine(ChainConfig(listOf(Layers.correction(p.correction)), state.safety))
+        val tone = p.tone?.filters?.takeIf { it.filters.isNotEmpty() }
+        val layers = listOfNotNull(Layers.correction(p.correction), tone?.let { Layers.tone(it) })
+        val curve = Chain.combine(ChainConfig(layers, state.safety))
         val rec = sweep(Sweeps.MEASUREMENT, bypass = false, config = DynamicsProcessingRenderer(nBands = state.bandCount).render(curve))
         save(rec, "Verification")
         val v = withContext(Dispatchers.Default) {
             val m = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT)).process(rec.samples, rec.fs, "Verification")
             val after = PowerAverage.combine(listOf(m.response))
-            val result = Verification.verify(p, after)
+            val result = Verification.verify(p, after, includeTone = tone != null)
+            val toneCheck = p.tone?.takeIf { tone != null }?.let { t ->
+                Verification.verifyTone(t, after)?.let { tv ->
+                    val tf = t.measured.freqs
+                    val a = dev.ambience.acoustics.response.FractionalOctave(3.0).apply(after.interpolate(tf)).db
+                    // Same level alignment as verifyTone, so the curves overlay.
+                    val w = dev.ambience.acoustics.fit.FitMetrics.evaluationWeights(tf, t.constraints)
+                    val off = tf.indices.sumOf { w[it] * (a[it] - t.predicted.db[it]) } / w.sum()
+                    ToneCheck(Curve(tf, t.measured.db), Curve(tf, DoubleArray(a.size) { a[it] - off }), Curve(tf, t.predicted.db),
+                        tv.rmsBeforeDb, tv.rmsAfterDb, tv.predictionErrorRmsDb, tv.improved)
+                }
+            }
             val f = p.measured.freqs
             val smoothed = dev.ambience.acoustics.response.RoomEqSmoothing().apply(after.interpolate(f))
             VerifyResult(Curve(f, p.measured.db), Curve(f, smoothed.db), Curve(f, p.predicted.db),
-                result.peakRmsBeforeDb, result.peakRmsAfterDb, result.predictionErrorRmsDb, result.improved)
+                result.peakRmsBeforeDb, result.peakRmsAfterDb, result.predictionErrorRmsDb, result.improved, toneCheck)
         }
         _ui.update { it.copy(verify = v) }
     }

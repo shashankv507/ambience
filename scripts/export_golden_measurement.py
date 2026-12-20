@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from scipy import signal
@@ -20,11 +21,12 @@ from ambience_dsp.analysis import AnalysisContext, analyze
 from ambience_dsp.analysis.base import local_deviation
 from ambience_dsp.analysis.decay import band_decay
 from ambience_dsp.core import FrequencyResponse, jsonable
-from ambience_dsp.fitting import FitConstraints, PeqFitter
+from ambience_dsp.filters import HIGH_SHELF, PEAKING, FilterSet, FilterSpec
+from ambience_dsp.fitting import FitConstraints, PeqFitter, TonalSettings, fit_tone
 from ambience_dsp.io.wav import read_wav, write_wav
 from ambience_dsp.measurement import LogSweep, assess
 from ambience_dsp.response import FractionalOctave, PowerAverage, RoomEqSmoothing, TimeWindow, ir_to_response
-from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints
+from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints, verify_tone
 from ambience_dsp.sim import SimMode, SimulatedRoom, simulate_recording
 from ambience_dsp.targets import HouseCurve, RolloffTarget, align
 
@@ -32,6 +34,9 @@ SWEEP = LogSweep(duration_s=2.0, pre_silence_s=0.5, post_silence_s=1.0)
 ROOM = SimulatedRoom(modes=(SimMode(42, 2.5, 10), SimMode(63, 3.5, 12), SimMode(97, 2.0, 9), SimMode(141, 1.5, 8)))
 POSITIONS = 3
 DELAY_S = 0.21
+# A speaker coloration for the tone stage: presence peak, honky midrange, dull top.
+COLORATION = FilterSet.of([FilterSpec(PEAKING, 2500.0, 5.0, 1.2), FilterSpec(PEAKING, 700.0, 3.0, 1.0),
+                           FilterSpec(HIGH_SHELF, 7000.0, -3.0, 0.7)])
 
 
 def peaks_case(x: np.ndarray, prominence: float) -> dict:
@@ -75,6 +80,13 @@ def main() -> None:
     measured = RoomEqSmoothing().apply(avg)
     target_db = align(target.evaluate(freqs), measured)
     fit = PeqFitter().fit(measured, target_db, c)
+    colored = avg.with_magnitude(avg.magnitude_db + COLORATION.response_db(freqs, SWEEP.fs), stage="colored")
+    tone_target = target.evaluate(freqs)
+    tone = fit_tone(colored, tone_target, fit.filters, c)
+    # "Measured with both layers": colored average + both corrections, 1.5 dB quieter (headroom gain).
+    both_db = fit.filters.response_db(freqs, SWEEP.fs) + tone.filters.response_db(freqs, SWEEP.fs)
+    corrected = colored.with_magnitude(colored.magnitude_db + both_db - 1.5, stage="corrected")
+    tone_check = verify_tone(SimpleNamespace(tone=tone), corrected)
 
     ir0 = session.measurements[0].ir
     rng = np.random.default_rng(3)
@@ -99,10 +111,18 @@ def main() -> None:
                                   for f in report.findings]},
         "fit": {"constraints": c.to_dict(), "target": target.to_dict(), "measured_db": measured.magnitude_db,
                 "target_db": target_db, "filters": fit.filters.to_dict(), "metrics": dict(fit.metrics)},
+        "tone": {"settings": TonalSettings().to_dict(), "average_db": colored.magnitude_db, "target_raw_db": tone_target,
+                 "constraints": tone.constraints.to_dict(), "measured_db": tone.measured.magnitude_db,
+                 "target_db": tone.target_db, "filters": tone.filters.to_dict(), "metrics": dict(tone.metrics),
+                 "predicted_db": tone.predicted.magnitude_db,
+                 "verify": {"corrected_db": corrected.magnitude_db, "rms_before_db": tone_check.rms_before_db,
+                            "rms_after_db": tone_check.rms_after_db,
+                            "prediction_error_rms_db": tone_check.prediction_error_rms_db}},
     }
     (out / "measurement.json").write_text(json.dumps(jsonable(data)))
     print(f"wrote {out / 'measurement.json'} and {POSITIONS} recordings")
     print("fit:", {k: round(v, 2) for k, v in fit.metrics.items()})
+    print("tone:", [(f.fc, f.gain_db, f.q) for f in tone.filters.filters], {k: round(v, 2) for k, v in tone.metrics.items()})
 
 
 if __name__ == "__main__":

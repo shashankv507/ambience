@@ -64,7 +64,9 @@ class EqService : LifecycleService() {
             graph.active.collectLatest { active ->
                 val style = active.chain.layers.lastOrNull()?.name ?: "Flat"
                 val corr = active.state.setupFor(active.device.key).let { s ->
-                    if (s.profileId != null && s.correctionEnabled) " · room ${(s.correctionStrength * 100).toInt()}%" else ""
+                    val room = if (s.profileId != null && s.correctionEnabled) " · room ${(s.correctionStrength * 100).toInt()}%" else ""
+                    val hasTone = active.chain.layers.any { it.name == "Tone correction" && it.enabled }
+                    room + if (hasTone) " · tone ${(s.toneStrength * 100).toInt()}%" else ""
                 }
                 getSystemService(NotificationManager::class.java)
                     .notify(NOTIFICATION_ID, notification("${active.device.name} · $style$corr"))

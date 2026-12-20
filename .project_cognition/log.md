@@ -35,3 +35,10 @@ Append entries; do not edit or remove past entries.
 - ADR_005: control-path DSP in Kotlin (golden parity with Python at 1e-6 dB, renderer band edges identical on the first run).
 - Next: on-device test (which phone/OEM matters for global DynamicsProcessing support), then M2 measurement.
 - On-device (S25 Ultra, Android 17): global DP works and moves onto the A2DP thread. Lesson: check the media route, not just which devices are connected. Never play test audio without asking: the phone was connected to TD-17 → Thump.
+
+## 2026-12-20 — M2 measurement, level check fix, tone correction
+- Kotlin port of the measurement pipeline (`:acoustics`). The fitter had stalled (peak RMS 0.87 vs Python 0.09) because the cosine-polynomial |H|² lost about 7 digits for high-Q bass filters, which made the cost surface jagged. Complex-form evaluation fixed it (0.14). Python's fitter can emit duplicate +3 dB boosts at the same frequency, a quirk to clean up later.
+- The user measured with the phone's own speaker and the level check flipped from "too quiet" straight to "too loud". It demanded 63/125 Hz SNR that a phone speaker can't produce. It now judges the lowest bands within 20 dB of the strongest band.
+- The user asked about corrections beyond booms. ADR_006 adds a separate broad tone layer above the modal region. Tuning lesson: with a dip weight of 0.25 the tone fit never lifted a broad 3 dB treble deficit (score 0.73 < 1 dB tolerance), so the tone layer uses 0.5.
+- Windows gotcha: Python's default file encoding here is cp1252, so scripted edits must pass `encoding="utf-8"`.
+- The user picked the phone mic for measuring; drum-path export is still pending confirmation. Rule kept: ask before playing any audio.

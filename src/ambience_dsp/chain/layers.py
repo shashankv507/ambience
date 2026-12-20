@@ -107,6 +107,11 @@ def correction_layer(filters: FilterSet, strength: float = 1.0, enabled: bool = 
     return FilterLayer("Room correction", filters, CORRECTION, strength, enabled)
 
 
+def tone_layer(filters: FilterSet, strength: float = 1.0, enabled: bool = True) -> FilterLayer:
+    """Broad tonal correction above the room-mode region (ADR_006), blended separately."""
+    return FilterLayer("Tone correction", filters, CORRECTION, strength, enabled)
+
+
 def style_layer(filters: FilterSet, name: str = "Sound style") -> FilterLayer:
     return FilterLayer(name, filters, STYLE)
 

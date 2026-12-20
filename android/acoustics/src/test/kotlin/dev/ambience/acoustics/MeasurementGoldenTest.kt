@@ -9,6 +9,8 @@ import dev.ambience.acoustics.core.FrequencyResponse
 import dev.ambience.acoustics.core.ImpulseResponse
 import dev.ambience.acoustics.fit.FitConstraints
 import dev.ambience.acoustics.fit.PeqFitter
+import dev.ambience.acoustics.fit.Tonal
+import dev.ambience.acoustics.fit.TonalSettings
 import dev.ambience.acoustics.io.Wav
 import dev.ambience.acoustics.math.Peaks
 import dev.ambience.acoustics.measure.LogSweep
@@ -20,6 +22,7 @@ import dev.ambience.acoustics.response.RoomEqSmoothing
 import dev.ambience.acoustics.session.MeasurementSession
 import dev.ambience.acoustics.session.SessionConfig
 import dev.ambience.dsp.Documents
+import dev.ambience.dsp.FilterSet
 import java.io.File
 import kotlin.math.abs
 import kotlinx.serialization.json.JsonArray
@@ -146,6 +149,41 @@ class MeasurementGoldenTest {
             assertTrue("no filter below speaker limit: $f", f.fc >= (c.lowLimitHz ?: 0.0) - 1e-6)
             if (f.gainDb > 0) assertTrue("boosts stay broad: $f", f.q <= c.maxBoostQ + 1e-9)
         }
+    }
+
+    /** Tone layer (ADR_006): deterministic stages exact, optimiser compared by outcome. */
+    @Test fun toneCorrection() {
+        val t = g.obj("tone")
+        val modal = Documents.json.decodeFromJsonElement(FitConstraints.serializer(), g.obj("fit").getValue("constraints"))
+        val modalFilters = Documents.json.decodeFromJsonElement(FilterSet.serializer(), g.obj("fit").getValue("filters"))
+        val settings = Documents.json.decodeFromJsonElement(TonalSettings.serializer(), t.getValue("settings"))
+        assertEquals(TonalSettings(), settings)
+        val c = Tonal.constraints(modal, settings)!!
+        assertEquals(Documents.json.decodeFromJsonElement(FitConstraints.serializer(), t.getValue("constraints")), c)
+        val tone = Tonal.fit(FrequencyResponse(freqs, t.arr("average_db")), t.arr("target_raw_db"), modalFilters, modal, settings)!!
+        assertClose(t.arr("measured_db"), tone.measured.db, 1e-6, "tone input")
+        assertClose(t.arr("target_db"), tone.targetDb, 1e-6, "aligned target")
+        val py = t.obj("metrics"); val m = tone.metrics
+        println("tone kotlin=$m\ntone python=$py\nfilters=${tone.filters.filters}")
+        assertEquals("tone_correction", tone.filters.name)
+        assertTrue("tone error after (${m["rms_after_db"]}) within 0.3 dB of Python", m.getValue("rms_after_db") <= py.num("rms_after_db") + 0.3)
+        assertTrue("worst residual peak", m.getValue("max_peak_after_db") <= py.num("max_peak_after_db") + 1.0)
+        assertTrue("boost cap holds", m.getValue("max_correction_boost_db") <= c.maxBoostDb + 1e-9)
+        assertTrue("filter budget", tone.filters.filters.size <= c.maxFilters)
+        tone.filters.filters.forEach { f ->
+            assertTrue("inside tone band: $f", f.fc >= c.fMin - 1e-6 && f.fc <= c.fMax + 1e-6)
+            assertTrue("broad: $f", f.q in (c.qMin - 1e-9)..(c.qMax + 1e-9))
+            if (f.gainDb > 0) assertTrue("boosts stay broad: $f", f.q <= c.maxBoostQ + 1e-9)
+        }
+        // Verification maths, on Python's own tone result so only verifyTone is under test.
+        val pyTone = dev.ambience.acoustics.fit.ToneCorrection(
+            Documents.json.decodeFromJsonElement(FilterSet.serializer(), t.getValue("filters")), c,
+            FrequencyResponse(freqs, t.arr("measured_db")), t.arr("target_db"), FrequencyResponse(freqs, t.arr("predicted_db")), emptyMap())
+        val v = t.obj("verify")
+        val kv = dev.ambience.acoustics.session.Verification.verifyTone(pyTone, FrequencyResponse(freqs, v.arr("corrected_db")))!!
+        assertEquals(v.num("rms_before_db"), kv.rmsBeforeDb, 1e-6)
+        assertEquals(v.num("rms_after_db"), kv.rmsAfterDb, 1e-6)
+        assertEquals(v.num("prediction_error_rms_db"), kv.predictionErrorRmsDb, 1e-6)
     }
 
     @Test fun profileDocumentRoundTrip() {

@@ -113,6 +113,10 @@ Command-line tools in `scripts/`: `make_sweep.py`, `analyze.py` (recordings → 
 6. `:feature-eq` UI: home, graphic EQ (10/31 band), parametric editor with combined graph, presets, devices, compatibility check.
 
 ### M2 — Measurement and correction on Android
+Status 2026-12-20: steps 1–3 built. Deviations:
+- Kotlin `AudioTrack`/`AudioRecord` instead of Oboe (deconvolution makes timing irrelevant; ADR_005 note).
+- `:acoustics` instead of `:core-dsp`.
+- Tone correction layer added (ADR_006).
 1. `:core-audio` Oboe sweep playback + `UNPROCESSED` recording, level calibration, USB mic detection.
 2. `:core-dsp` port of measurement, response, analysis, fitting, session. Golden tests.
 3. `:feature-measure` wizard (pre-check, positions, quality per measurement, retry), report, correction screen (target, limits, preview, strength, verification sweep).

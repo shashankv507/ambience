@@ -99,7 +99,7 @@ fun HomeScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
             )
             if (setup.profileId != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Text("Apply correction", Modifier.weight(1f))
+                    Text("Room boom correction", Modifier.weight(1f))
                     Switch(setup.correctionEnabled, { on -> vm.updateSetup { it.copy(correctionEnabled = on) } })
                 }
                 var strength by remember(active.device.key, setup.profileId) { mutableFloatStateOf(setup.correctionStrength.toFloat()) }
@@ -109,8 +109,26 @@ fun HomeScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
                     strength, { strength = it }, enabled = setup.correctionEnabled,
                     onValueChangeFinished = { vm.updateSetup { it.copy(correctionStrength = strength.toDouble()) } },
                 )
+                val tone = profiles.firstOrNull { it.id == setup.profileId }?.doc?.tone
+                if (tone != null && tone.filters.filters.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Tone correction")
+                            Text("Speaker character and overall balance above the boom range",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(setup.toneEnabled, { on -> vm.updateSetup { it.copy(toneEnabled = on) } })
+                    }
+                    var tStrength by remember(active.device.key, setup.profileId) { mutableFloatStateOf(setup.toneStrength.toFloat()) }
+                    LaunchedEffect(setup.toneStrength) { tStrength = setup.toneStrength.toFloat() }
+                    Text("Strength ${(tStrength * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
+                    Slider(
+                        tStrength, { tStrength = it }, enabled = setup.toneEnabled,
+                        onValueChangeFinished = { vm.updateSetup { it.copy(toneStrength = tStrength.toDouble()) } },
+                    )
+                }
             } else {
-                Text("Import a room profile in Rooms to correct this speaker's room boom.", style = MaterialTheme.typography.bodySmall)
+                Text("Measure this room in Rooms to correct booms and the speaker's tone.", style = MaterialTheme.typography.bodySmall)
             }
         }
 

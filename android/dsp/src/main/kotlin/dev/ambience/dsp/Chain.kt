@@ -67,6 +67,10 @@ object Layers {
     fun correction(filters: FilterSet, strength: Double = 1.0, enabled: Boolean = true) =
         FilterLayer("Room correction", filters, Roles.CORRECTION, strength, enabled)
 
+    /** Broad tonal correction above the room-mode region (ADR_006), blended separately. */
+    fun tone(filters: FilterSet, strength: Double = 1.0, enabled: Boolean = true) =
+        FilterLayer("Tone correction", filters, Roles.CORRECTION, strength, enabled)
+
     fun style(filters: FilterSet, name: String = "Sound style") = FilterLayer(name, filters, Roles.STYLE)
 
     fun protection(highpassHz: Double, order: Int = 4) = FilterLayer(

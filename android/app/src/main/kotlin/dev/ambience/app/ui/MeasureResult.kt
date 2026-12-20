@@ -24,7 +24,13 @@ import dev.ambience.app.measure.MeasureViewModel
 internal fun ResultStep(vm: MeasureViewModel, ui: MeasureUi, onClose: () -> Unit) {
     val r = ui.result ?: return
     val m = r.metrics
-    Section("Room correction") {
+    val modalEmpty = r.lowLimitHz != null && r.lowLimitHz >= r.upperHz
+    Section("Room boom correction (up to ${fmtHz(r.upperHz)})") {
+        if (modalEmpty) {
+            Text("This speaker barely plays below ${fmtHz(r.lowLimitHz!!)}, so there is no boom range to correct. " +
+                "The tone correction below does the work.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            return@Section
+        }
         Text(
             "Peaks above target: ${"%.1f".format(m["peak_rms_before_db"] ?: 0.0)} → ${"%.1f".format(m["peak_rms_after_db"] ?: 0.0)} dB RMS " +
                 "(worst ${"%.1f".format(m["max_peak_before_db"] ?: 0.0)} → ${"%.1f".format(m["max_peak_after_db"] ?: 0.0)} dB)",
@@ -44,6 +50,7 @@ internal fun ResultStep(vm: MeasureViewModel, ui: MeasureUi, onClose: () -> Unit
             Text("Nothing is boosted below ${fmtHz(it)} (the speaker/microphone limit).", style = MaterialTheme.typography.bodySmall)
         }
     }
+    ToneSection(r.tone)
     Section("What we found") {
         r.findings.forEach { fd ->
             val mark = when (fd.severity) { Severity.WARNING -> "‼"; Severity.NOTICE -> "!"; Severity.INFO -> "•" }
@@ -66,7 +73,7 @@ internal fun ResultStep(vm: MeasureViewModel, ui: MeasureUi, onClose: () -> Unit
             }
         }
         if (ui.savedProfileId != null && ui.verify == null) {
-            Text("Saved and switched on. \"Check result\" plays one more sweep from your main position with the correction active.",
+            Text("Saved and switched on. \"Check result\" plays one more sweep from your main position with the room and tone corrections active.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
         }
     }
@@ -81,5 +88,6 @@ internal fun ResultStep(vm: MeasureViewModel, ui: MeasureUi, onClose: () -> Unit
             if (!v.improved) Text("Single-position checks vary; if it sounds better, trust your ears, or measure again with more positions.",
                 style = MaterialTheme.typography.bodySmall)
         }
+        v.tone?.let { ToneCheckSection(it) }
     }
 }

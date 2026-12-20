@@ -6,7 +6,7 @@ import dev.ambience.dsp.Layers
 
 /**
  * Builds the active [ChainConfig] for a device from its setup (ADR_001 layer order:
- * protection → room correction × strength → sound style). Pure, so it is unit-tested
+ * protection → room correction × strength → tone correction × strength (ADR_006) → sound style). Pure, so it is unit-tested
  * and identical whether called from the UI preview or the EQ service.
  */
 object SetupResolver {
@@ -19,6 +19,9 @@ object SetupResolver {
                 setup.correctionStrength.coerceIn(0.0, 1.0),
                 enabled = setup.correctionEnabled,
             )
+            profile.doc.tone?.takeIf { it.filters.filters.isNotEmpty() }?.let { tone ->
+                layers += Layers.tone(tone.filters, setup.toneStrength.coerceIn(0.0, 1.0), enabled = setup.toneEnabled)
+            }
         }
         layers += Layers.style(style.filters, style.name)
         return ChainConfig(layers, state.safety)

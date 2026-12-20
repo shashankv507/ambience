@@ -59,4 +59,25 @@ class RepositoryTest {
         val curve = Chain.combine(chain, doubleArrayOf(63.0))
         assertTrue(curve.layerCurves.getValue("Room correction")[0] in -4.5..-3.5)
     }
+
+    @Test
+    fun toneLayerFollowsCorrectionWithItsOwnStrength() {
+        val repo = AmbienceRepository(tmp.root)
+        val tone = ""","tone":{"filters":{"name":"tone_correction","preamp_db":0.0,"filters":[
+            {"kind":"peaking","fc":3000.0,"gain_db":-4.0,"q":1.5,"order":2,"enabled":true}],"meta":{}},
+            "measured":{"freqs":[20.0,20000.0],"magnitude_db":[0.0,0.0]},"target_db":[0.0,0.0],
+            "predicted":{"freqs":[20.0,20000.0],"magnitude_db":[0.0,0.0]},"metrics":{"rms_after_db":0.5}}}}"""
+        val p = repo.importProfile(profileJson.removeSuffix("}}") + tone)
+        val setup = DeviceSetup("flat", p.id, correctionStrength = 1.0, toneStrength = 0.5)
+        val chain = SetupResolver.resolve(repo.state.value, setup, repo.style("flat"), repo.profile(p.id))
+        assertEquals(listOf("Room correction", "Tone correction"), chain.layers.filter { it.role == Roles.CORRECTION }.map { it.name })
+        assertEquals(-2.0, Chain.combine(chain, doubleArrayOf(3000.0)).layerCurves.getValue("Tone correction")[0], 0.05)
+        val off = SetupResolver.resolve(repo.state.value, setup.copy(toneEnabled = false), repo.style("flat"), repo.profile(p.id))
+        assertEquals(0.0, Chain.combine(off, doubleArrayOf(3000.0)).layerCurves.getValue("Tone correction")[0], 1e-9)
+        // Profiles from before the tone layer resolve without one.
+        val old = repo.importProfile(profileJson)
+        assertNull(repo.profile(old.id)!!.doc.tone)
+        assertTrue(SetupResolver.resolve(repo.state.value, setup.copy(profileId = old.id), repo.style("flat"), repo.profile(old.id))
+            .layers.none { it.name == "Tone correction" })
+    }
 }

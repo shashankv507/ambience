@@ -7,7 +7,10 @@ import dev.ambience.acoustics.analysis.RoomInfo
 import dev.ambience.acoustics.core.FrequencyResponse
 import dev.ambience.acoustics.fit.FitConstraints
 import dev.ambience.acoustics.fit.FitMetrics
+import dev.ambience.acoustics.fit.ToneCorrection
 import dev.ambience.acoustics.measure.LogSweep
+import dev.ambience.acoustics.response.FractionalOctave
+import dev.ambience.acoustics.response.Mean
 import dev.ambience.acoustics.response.RoomEqSmoothing
 import dev.ambience.acoustics.target.TargetCurve
 import dev.ambience.dsp.Documents
@@ -37,6 +40,8 @@ class RoomProfile(
     val device: Map<String, String>,
     val room: RoomInfo?,
     val calibrationId: String?,
+    /** Broad correction above the room-mode region (ADR_006); null when there is no tone band. */
+    val tone: ToneCorrection? = null,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         val j = Documents.json
@@ -54,6 +59,14 @@ class RoomProfile(
         put("device", toJsonValue(device))
         put("room", room?.let { j.encodeToJsonElement(RoomInfo.serializer(), it) } ?: JsonNull)
         put("calibration_id", calibrationId)
+        put("tone", tone?.let { t ->
+            buildJsonObject {
+                put("filters", j.encodeToJsonElement(FilterSet.serializer(), t.filters))
+                put("constraints", j.encodeToJsonElement(FitConstraints.serializer(), t.constraints))
+                put("measured", t.measured.toJson()); put("target_db", toJsonValue(t.targetDb.toList()))
+                put("predicted", t.predicted.toJson()); put("metrics", toJsonValue(t.metrics))
+            }
+        } ?: JsonNull)
     }
 
     /** Versioned envelope (`kind = room_profile`), importable by the app and the Python tools. */
@@ -101,19 +114,46 @@ data class VerificationResult(
     val matchesPrediction get() = predictionErrorRmsDb <= 2.0
 }
 
+/** Broad-balance check of the tone layer (RMS over the tone band, 1/3-octave smoothing). */
+data class ToneVerificationResult(val rmsBeforeDb: Double, val rmsAfterDb: Double, val predictionErrorRmsDb: Double) {
+    val improved get() = rmsAfterDb < rmsBeforeDb
+    val matchesPrediction get() = predictionErrorRmsDb <= 2.0
+}
+
 object Verification {
-    /** [corrected]: averaged response measured with the correction active. */
-    fun verify(profile: RoomProfile, corrected: FrequencyResponse): VerificationResult {
+    /**
+     * [corrected]: averaged response measured with the correction active. [includeTone]: the tone
+     * layer was active too, so it is part of the expected response (it shapes the alignment band).
+     */
+    fun verify(profile: RoomProfile, corrected: FrequencyResponse, includeTone: Boolean = false): VerificationResult {
         val f = profile.measured.freqs
         val after = RoomEqSmoothing().apply(corrected.interpolate(f))
         val w = FitMetrics.evaluationWeights(f, profile.constraints)
+        val toneFilters = profile.tone?.filters?.takeIf { includeTone && it.filters.isNotEmpty() }
+        val tone = toneFilters?.responseDb(f, profile.constraints.fs.toDouble()) ?: DoubleArray(f.size)
         // Level may shift with headroom gain: align on the reference band before comparing.
-        val diffs = f.indices.filter { f[it] >= 300 && f[it] <= 3000 }.map { after.db[it] - profile.measured.db[it] }.toDoubleArray()
+        val diffs = f.indices.filter { f[it] >= 300 && f[it] <= 3000 }.map { after.db[it] - profile.measured.db[it] - tone[it] }.toDoubleArray()
         val offset = dev.ambience.acoustics.math.Signal.median(diffs)
         val errAfter = DoubleArray(f.size) { after.db[it] - offset - profile.targetDb[it] }
         val errBefore = DoubleArray(f.size) { profile.measured.db[it] - profile.targetDb[it] }
-        val pred = DoubleArray(f.size) { after.db[it] - offset - profile.predicted.db[it] }
+        val pred = DoubleArray(f.size) { after.db[it] - offset - profile.predicted.db[it] - tone[it] }
         return VerificationResult(FitMetrics.peakRmsDb(errBefore, w), FitMetrics.peakRmsDb(errAfter, w),
             FitMetrics.maxPeakDb(errAfter, w), FitMetrics.rmsDb(pred, w))
+    }
+
+    /** [corrected] was measured with room and tone correction active; level aligned by the tone-band mean. */
+    fun verifyTone(tone: ToneCorrection, corrected: FrequencyResponse): ToneVerificationResult? {
+        val f = tone.measured.freqs
+        val after = FractionalOctave(3.0, Mean.POWER).apply(corrected.interpolate(f)).db
+        val w = FitMetrics.evaluationWeights(f, tone.constraints)
+        val ws = w.sum()
+        if (ws == 0.0) return null
+        var acc = 0.0
+        for (i in f.indices) acc += w[i] * (after[i] - tone.predicted.db[i])
+        val offset = acc / ws
+        val before = DoubleArray(f.size) { tone.measured.db[it] - tone.targetDb[it] }
+        val afterErr = DoubleArray(f.size) { after[it] - offset - tone.targetDb[it] }
+        val pred = DoubleArray(f.size) { after[it] - offset - tone.predicted.db[it] }
+        return ToneVerificationResult(FitMetrics.rmsDb(before, w), FitMetrics.rmsDb(afterErr, w), FitMetrics.rmsDb(pred, w))
     }
 }

@@ -14,7 +14,7 @@ from ..analysis import AnalysisContext, AnalysisReport, AnalysisSettings, RoomIn
 from ..analysis.runner import DEFAULT_PASSES
 from ..core.grid import DEFAULT_GRID, FrequencyGrid
 from ..core.types import FrequencyResponse, ImpulseResponse
-from ..fitting import FitConstraints, Fitter, PeqFitter
+from ..fitting import FitConstraints, Fitter, PeqFitter, TonalSettings, fit_tone
 from ..measurement import LogSweep, QualityReport, QualityThresholds, assess, condition, ir_snr_db
 from ..response import Averager, MicCalibration, PowerAverage, RoomEqSmoothing, Smoother, TimeWindow, Window, ir_to_response
 from ..targets import HouseCurve, RolloffTarget, TargetCurve, align
@@ -108,7 +108,9 @@ class MeasurementSession:
 
     def build_profile(self, name: str, target: TargetCurve | None = None, constraints: FitConstraints | None = None,
                       fitter: Fitter | None = None, report: AnalysisReport | None = None,
-                      follow_speaker_rolloff: bool = True, use_analysis_limits: bool = True) -> RoomProfile:
+                      follow_speaker_rolloff: bool = True, use_analysis_limits: bool = True,
+                      tone: TonalSettings | None = TonalSettings()) -> RoomProfile:
+        """``tone=None`` skips the tone layer (room-mode correction only)."""
         report = report or self.analyze()
         target = target or HouseCurve()
         base = constraints or FitConstraints(fs=self.config.excitation.fs)
@@ -119,10 +121,12 @@ class MeasurementSession:
         measured = self.config.fit_smoother.apply(self.average())
         target_db = align(target.evaluate(measured.freqs), measured, self.config.analysis.reference_band)
         result = (fitter or PeqFitter()).fit(measured, target_db, c)
+        average = self.average()
+        tone_fit = fit_tone(average, target.evaluate(average.freqs), result.filters, c, tone) if tone else None
         return RoomProfile(
             name=name, created_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"), measured=measured,
             target_db=target_db, target=target.to_dict(), correction=result.filters, constraints=c, report=report,
             fit_metrics=dict(result.metrics), predicted=result.predicted, positions=len(self.measurements),
             excitation=self.config.excitation.to_dict(), device=self.device, room=self.room,
-            calibration_id=self.calibration.mic_id if self.calibration else None,
+            calibration_id=self.calibration.mic_id if self.calibration else None, tone=tone_fit,
         )
