@@ -31,7 +31,7 @@ object Combine {
 
     /** [smoothedDb]: the responses smoothed at the resolution [uDb] refers to; τ² is estimated there. */
     fun weightedAverage(freqs: DoubleArray, magsDb: List<DoubleArray>, uDb: List<DoubleArray>,
-                        smoothedDb: List<DoubleArray>? = null): WeightedAverage {
+                        smoothedDb: List<DoubleArray>? = null, tauFraction: Double = TAU_SMOOTHING): WeightedAverage {
         val p = magsDb.size; val n = freqs.size
         val sm = smoothedDb ?: magsDb
         val u2 = uDb.map { u -> DoubleArray(n) { max(u[it], U_FLOOR_DB).pow(2) } }
@@ -47,7 +47,7 @@ object Combine {
                 tau2[j] = max((q - (p - 1)) / c, 0.0)
             }
             val logT = FrequencyResponse(freqs, DoubleArray(n) { 10 * log10(max(tau2[it], 1e-12)) })
-            val smoothed = FractionalOctave(TAU_SMOOTHING).apply(logT).db
+            val smoothed = FractionalOctave(tauFraction).apply(logT).db
             tau2 = DoubleArray(n) { 10.0.pow(smoothed[it] / 10) }
         }
         val ws = List(p) { i -> DoubleArray(n) { 1 / (u2[i][it] + tau2[it]) } }

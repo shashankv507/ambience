@@ -4,6 +4,7 @@ import dev.ambience.acoustics.analysis.Finding
 import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.SweepSequence
 import dev.ambience.acoustics.measure.QualityReport
+import dev.ambience.acoustics.session.Planner
 import dev.ambience.audio.InputLevel
 import dev.ambience.dsp.FilterSet
 
@@ -30,7 +31,11 @@ data class Curve(val freqs: DoubleArray, val db: DoubleArray)
 /** Room noise before measuring (PLAN_002 P1): level per region and 1/3-octave bands that came and went. */
 data class NoiseSummary(val regionLevelDbfs: List<Pair<String, Double>>, val burstyBandsHz: List<Double>, val durationS: Double)
 
-data class PositionResult(val label: String, val quality: QualityReport, val curve: Curve) {
+/** A targeted follow-up playback offered for a position (PLAN_002 P4, ADR_013). */
+data class TopUpOffer(val regions: List<String>, val cause: String, val durationS: Double, val predictedDb: Map<String, Double>)
+
+data class PositionResult(val label: String, val quality: QualityReport, val curve: Curve, val topUp: TopUpOffer? = null,
+                          val playbacks: Int = 1) {
     val ok get() = quality.ok
 }
 
@@ -100,14 +105,21 @@ data class MeasureUi(
     val error: String? = null,
     val micDescription: String = "",
     val outputName: String = "",
+    /** What the level check planned for the measurement sweep (ADR_013). */
+    val sweepPlan: String? = null,
 )
 
 /** Sweep settings for phones over Bluetooth: leading silence lets the link wake and gives a noise estimate. */
 object Sweeps {
     val LEVEL_CHECK = LogSweep(durationS = 2.0, preSilenceS = 0.7, postSilenceS = 0.8)
+    /** Full-range sweep: the engine and stability checks, which test the whole chain. */
     val MEASUREMENT = LogSweep(durationS = 5.0, preSilenceS = 1.0, postSilenceS = 1.5)
-    /** Warm-up + 2 sweeps in one playback (~19 s): Bluetooth start-up hits only the warm-up, and the pair is averaged. */
-    val MEASUREMENT_SEQUENCE = SweepSequence(MEASUREMENT, repeats = 2)
+    /** Room measurements stop where a phone mic's data stops being used (~8 kHz), sparing the shrill top (ADR_013). */
+    val MEASUREMENT_BASE = Planner.bandLimited(MEASUREMENT, calibrated = false)
+    /** Warm-up + 2 sweeps in one playback: Bluetooth start-up hits only the warm-up, and the pair is averaged. */
+    val MEASUREMENT_SEQUENCE = SweepSequence(MEASUREMENT_BASE, repeats = 2)
+    /** Follow-up playbacks merged into one position at most. */
+    const val MAX_TOP_UPS = 2
     const val TAIL_S = 1.0
     /** Room-noise capture before the level check. */
     const val NOISE_S = 4.0

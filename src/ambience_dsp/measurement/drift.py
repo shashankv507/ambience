@@ -78,8 +78,28 @@ def band_arrivals(ir: ImpulseResponse, bands: list[float]) -> np.ndarray:
     return np.array(out)
 
 
+BAND_TIME_POINTS = 400  # linear-frequency points per band for a shaped sweep's band-weighted play time
+
+
+def band_times(sweep: LogSweep, bands: list[float]) -> np.ndarray:
+    """What each band's arrival shift is proportional to: on a recording stretched by (1 + d), frequency f
+    arrives d·(t(f) + L(f)) late (t: when the sweep plays f; L: its local rate, from the frequency
+    scaling). For a plain sweep L is constant and t linear in log f, so t(fc) serves: the rest is a
+    constant the fit's intercept absorbs. For a shaped sweep both bend at the knots; use the band's
+    cos²-weighted mean over linear frequency, as :func:`band_arrivals` weights it (ADR_013)."""
+    if not sweep.shaped:
+        return sweep.time_at(np.asarray(bands))
+    seg = sweep.segments()
+    out = []
+    for fc in bands:
+        f = np.linspace(fc / 2, fc * 2, BAND_TIME_POINTS)
+        w = np.cos(np.pi / 2 * np.log2(f / fc)) ** 2
+        out.append(float(np.sum(w * (seg.time_at(f) + seg.rate_at(f))) / np.sum(w)))
+    return np.array(out)
+
+
 def _fit(sweep: LogSweep, bands: list[float], arrivals: np.ndarray) -> tuple[float, float]:
-    t = sweep.rate * np.log(np.asarray(bands) / sweep.f_start)
+    t = band_times(sweep, bands)
     slope, icept = np.polyfit(t, arrivals, 1)
     resid = arrivals - (slope * t + icept)
     return float(slope), float(np.sqrt(np.mean(resid**2)))

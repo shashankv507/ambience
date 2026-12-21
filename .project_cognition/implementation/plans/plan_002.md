@@ -43,11 +43,12 @@ PLAN_001 delivered the platform (M0–M2 code complete, M3/M4 still apply, carri
    - Per-region verification ("bass improved 4.1 ± 0.4 dB").
    - Noise-relative thresholds replace fixed ones.
 3. **P3 — Region-aware analysis.** ✅ Done 2026-12-21, rescoped on evidence (ADR_012). Real-room data showed short windows make things worse on the Bluetooth chain, because recorder clock drift chirps the IR. P3 delivered drift estimation and compensation (bass playback-to-playback difference 1.99 → 0.72 dB). The FDW stays a non-default extension point, to be revisited with P5 data.
-4. **P4 — Smart sweep.**
-   - The sweep rate is shaped from the noise profile and region needs (more time where the SNR is short).
-   - Band-limited by default (upper limit = tone-correction limit: 5 kHz uncalibrated), which removes the shrill part.
-   - Targeted top-up sweeps for regions that miss their SNR target.
-   - Deconvolution stays the generic regularised inverse.
+4. **P4 — Smart sweep.** ✅ Done 2026-12-21, scoped on evidence (ADR_013). On the TD-17 chain noise adds ~0.02 dB; slow sweep-to-sweep drift dominates.
+   - Shaped (piecewise-exponential) sweeps, exact under drift compensation.
+   - A no-harm planner from the level check: extra time only where noise would break the target. It returns the plain sweep on the user's chain.
+   - Band limit ~8 kHz with a phone mic.
+   - Targeted top-ups (noise: shaped; repeatability: one more playback), merged level-aligned with random effects.
+   - Fixed P1's two-sweep under-estimate by pooling the sweep-to-sweep variance over 1/3 octave.
 5. **P5 — Alternative excitations and the cross-excitation check.**
    - Periodic pink noise (synchronous averaging) and log multitone.
    - Distortion estimate from the sweep harmonics (review item 2.3b).

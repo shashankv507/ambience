@@ -27,6 +27,8 @@ from .sweep import LogSweep
 
 SIGMA_PER_R = 20 / np.log(10) / np.sqrt(2)  # 6.14 dB per unit amplitude ratio (small-noise limit)
 SIGMA_CAP_DB = 6.0                          # beyond this the point carries no usable information
+REPEAT_POOL = 3.0  # pool sweep-to-sweep variance over 1/3 octave: per point, 2 sweeps give a 1-dof estimate whose
+                   # median is 0.67σ; pooled, real 2-sweep errors are matched (ADR_013)
 
 
 @dataclass(frozen=True)
@@ -85,9 +87,14 @@ def uncertainty_db(freqs: np.ndarray, response_db: np.ndarray, floor_db: np.ndar
     u1 = sigma / np.sqrt(cells(freqs, t_eff_s, fraction))
     sys2 = np.zeros_like(u1)
     if sweeps_db is not None and len(sweeps_db) > 1:
-        rep = repeat_std_db(freqs, sweeps_db, fraction)
-        sys2 = np.maximum(rep**2 - u1**2, 0.0)
+        rep2 = pooled_variance(freqs, repeat_std_db(freqs, sweeps_db, fraction) ** 2)
+        sys2 = np.maximum(rep2 - u1**2, 0.0)
     return np.sqrt((u1**2 + sys2) / max(n_avg, 1))
+
+
+def pooled_variance(freqs: np.ndarray, var: np.ndarray, fraction: float = REPEAT_POOL) -> np.ndarray:
+    """Mean of a variance over 1/fraction octave around each point (power-mean smoothing of its dB value)."""
+    return 10 ** (_smooth(freqs, 10 * np.log10(np.maximum(var, 1e-12)), fraction) / 10)
 
 
 def regional(freqs: np.ndarray, at_fraction, regions: Sequence[Region] = DEFAULT_REGIONS) -> np.ndarray:

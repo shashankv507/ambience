@@ -16,6 +16,7 @@ from scipy import fft, signal
 
 from ..core.types import ImpulseResponse
 from .excitation import EXCITATIONS
+from .shape import Segments, segments, validate
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,8 @@ class LogSweep:
     pre_silence_s: float = 0.5
     post_silence_s: float = 2.0
     name: str = "log_sweep"
+    shape_hz: tuple[float, ...] = ()       # interior knots of a shaped sweep (ADR_013); empty = plain
+    shape_weights: tuple[float, ...] = ()  # relative time per unit log-frequency, one per segment
 
     def __post_init__(self) -> None:
         if not 0 < self.f_start < self.f_end < self.fs / 2:
@@ -38,18 +41,39 @@ class LogSweep:
             raise ValueError("duration must be > 0 and level <= 0 dBFS")
         if self.fade_in_s + self.fade_out_s >= self.duration_s:
             raise ValueError("fades longer than sweep")
+        validate(self.f_start, self.f_end, self.shape_hz, self.shape_weights)
+
+    @property
+    def shaped(self) -> bool:
+        return bool(self.shape_weights)
+
+    def segments(self) -> Segments:
+        return segments(self.f_start, self.f_end, self.duration_s, self.shape_hz, self.shape_weights)
 
     @property
     def rate(self) -> float:
-        """L: time for the sweep frequency to grow by a factor e."""
+        """L: time for the sweep frequency to grow by a factor e (the mean over a shaped sweep)."""
         return self.duration_s / math.log(self.f_end / self.f_start)
+
+    @property
+    def min_rate(self) -> float:
+        return float(self.segments().rate.min()) if self.shaped else self.rate
+
+    def time_at(self, f):
+        """When the sweep body plays frequency ``f`` (s)."""
+        if self.shaped:
+            return self.segments().time_at(f)
+        return self.rate * np.log(np.asarray(f, float) / self.f_start)
 
     def sweep(self) -> np.ndarray:
         """The sweep body without silence."""
         n = int(round(self.duration_s * self.fs))
         t = np.arange(n) / self.fs
-        L = self.rate
-        x = np.sin(2 * np.pi * self.f_start * L * (np.exp(t / L) - 1))
+        if self.shaped:
+            x = np.sin(2 * np.pi * self.segments().cycles(t))
+        else:
+            L = self.rate
+            x = np.sin(2 * np.pi * self.f_start * L * (np.exp(t / L) - 1))
         x *= _fades(n, int(self.fade_in_s * self.fs), int(self.fade_out_s * self.fs))
         return x * 10 ** (self.level_dbfs / 20)
 
@@ -66,12 +90,13 @@ class LogSweep:
             return self
         k = 1 + drift
         return replace(self, f_start=self.f_start / k, f_end=self.f_end / k, duration_s=self.duration_s * k,
+                       shape_hz=tuple(f / k for f in self.shape_hz),
                        fade_in_s=self.fade_in_s * k, fade_out_s=self.fade_out_s * k,
                        pre_silence_s=self.pre_silence_s * k, post_silence_s=self.post_silence_s * k)
 
     def harmonic_offset_s(self, k: int) -> float:
-        """How far before the linear peak the k-th harmonic IR appears."""
-        return self.rate * math.log(k)
+        """How far before the linear peak the k-th harmonic IR appears (at least, for a shaped sweep)."""
+        return self.min_rate * math.log(k)
 
     def deconvolve(self, recording: np.ndarray) -> np.ndarray:
         """Raw (circular) deconvolution of ``recording`` by the sweep body."""
@@ -129,11 +154,17 @@ class LogSweep:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        if not self.shaped:  # plain sweeps serialise as before
+            del d["shape_hz"], d["shape_weights"]
+        else:
+            d["shape_hz"], d["shape_weights"] = list(self.shape_hz), list(self.shape_weights)
+        return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "LogSweep":
-        fields = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+        fields = {k: (tuple(v) if k in ("shape_hz", "shape_weights") else v)
+                  for k, v in data.items() if k in cls.__dataclass_fields__}
         return cls(**fields)
 
 

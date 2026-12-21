@@ -17,6 +17,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /** Plays a signal and turns a recording of the system back into an impulse response. */
 interface Excitation {
@@ -43,12 +44,30 @@ data class LogSweep(
     @SerialName("pre_silence_s") override val preSilenceS: Double = 0.5,
     @SerialName("post_silence_s") val postSilenceS: Double = 2.0,
     val name: String = "log_sweep",
+    /** Interior knots of a shaped sweep (ADR_013); empty = plain. */
+    @SerialName("shape_hz") val shapeHz: List<Double> = emptyList(),
+    /** Relative time per unit log-frequency, one per segment. */
+    @SerialName("shape_weights") val shapeWeights: List<Double> = emptyList(),
 ) : Excitation {
     init {
         require(fStart > 0 && fStart < fEnd && fEnd < fs / 2.0) { "need 0 < f_start < f_end < fs/2" }
         require(durationS > 0 && levelDbfs <= 0) { "duration must be > 0 and level <= 0 dBFS" }
         require(fadeInS + fadeOutS < durationS) { "fades longer than sweep" }
+        SweepSegments.validate(fStart, fEnd, shapeHz, shapeWeights)
     }
+
+    val shaped: Boolean get() = shapeWeights.isNotEmpty()
+
+    @Transient private val segs: SweepSegments? =
+        if (shapeWeights.isNotEmpty()) SweepSegments.of(fStart, fEnd, durationS, shapeHz, shapeWeights) else null
+
+    fun segments(): SweepSegments = segs ?: SweepSegments.of(fStart, fEnd, durationS, emptyList(), emptyList())
+
+    /** Smallest local rate (the plain rate for a plain sweep). */
+    val minRate: Double get() = segs?.rate?.min() ?: rate
+
+    /** When the sweep body plays frequency [f] (s). */
+    fun timeAt(f: Double): Double = segs?.timeAt(f) ?: (rate * ln(f / fStart))
 
     /**
      * This sweep as recorded by a clock running [drift] slow relative to the player's: again an exact
@@ -57,11 +76,11 @@ data class LogSweep(
     fun stretched(drift: Double): LogSweep {
         if (drift == 0.0) return this
         val k = 1 + drift
-        return copy(fStart = fStart / k, fEnd = fEnd / k, durationS = durationS * k, fadeInS = fadeInS * k,
+        return copy(fStart = fStart / k, fEnd = fEnd / k, durationS = durationS * k, shapeHz = shapeHz.map { it / k }, fadeInS = fadeInS * k,
             fadeOutS = fadeOutS * k, preSilenceS = preSilenceS * k, postSilenceS = postSilenceS * k)
     }
 
-    /** L: time for the sweep frequency to grow by a factor e. */
+    /** L: time for the sweep frequency to grow by a factor e (the mean over a shaped sweep). */
     val rate: Double get() = durationS / ln(fEnd / fStart)
 
     fun sweep(): DoubleArray {
@@ -69,12 +88,18 @@ data class LogSweep(
         val l = rate
         val nIn = (fadeInS * fs).toInt(); val nOut = (fadeOutS * fs).toInt()
         val g = 10.0.pow(levelDbfs / 20)
+        val s = segs
+        var seg = 0
         return DoubleArray(n) { i ->
             val t = i.toDouble() / fs
             var env = 1.0
             if (i < nIn) env = 0.5 - 0.5 * cos(PI * i / nIn)
             if (i >= n - nOut) env = 0.5 + 0.5 * cos(PI * (i - (n - nOut)) / nOut)
-            sin(2 * PI * fStart * l * (exp(t / l) - 1)) * env * g
+            if (s == null) sin(2 * PI * fStart * l * (exp(t / l) - 1)) * env * g
+            else {
+                while (seg + 1 < s.size && s.t0[seg + 1] <= t) seg++
+                sin(2 * PI * s.cycles(t, seg)) * env * g
+            }
         }
     }
 
@@ -84,7 +109,8 @@ data class LogSweep(
         return DoubleArray(pre + body.size + post).also { body.copyInto(it, pre) }
     }
 
-    fun harmonicOffsetS(k: Int) = rate * ln(k.toDouble())
+    /** How far before the linear peak the k-th harmonic IR appears (at least, for a shaped sweep). */
+    fun harmonicOffsetS(k: Int) = minRate * ln(k.toDouble())
 
     /** Raw circular deconvolution of [recording] by the sweep body. */
     /** |G(f)|² of the deconvolution filter for a recording of this length (noise PSD gain; Python `noise_gain`). */

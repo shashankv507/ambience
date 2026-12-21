@@ -31,9 +31,10 @@ class WeightedAverage:
 
 
 def weighted_average(freqs: np.ndarray, mags_db: np.ndarray, u_db: np.ndarray,
-                     smoothed_db: np.ndarray | None = None) -> WeightedAverage:
+                     smoothed_db: np.ndarray | None = None, tau_fraction: float = TAU_SMOOTHING) -> WeightedAverage:
     """``smoothed_db``: the same responses smoothed at the resolution ``u_db`` refers to. τ² must be
-    estimated there; unsmoothed, position-specific comb notches would inflate it several-fold."""
+    estimated there; unsmoothed, position-specific comb notches would inflate it several-fold.
+    ``tau_fraction``: τ² is then averaged over 1/tau_fraction octave."""
     mags = np.atleast_2d(np.asarray(mags_db, float))
     sm = mags if smoothed_db is None else np.atleast_2d(np.asarray(smoothed_db, float))
     u2 = np.maximum(np.atleast_2d(np.asarray(u_db, float)), U_FLOOR_DB) ** 2
@@ -46,7 +47,7 @@ def weighted_average(freqs: np.ndarray, mags_db: np.ndarray, u_db: np.ndarray,
         q = (w * (sm - mean) ** 2).sum(axis=0)
         c = sw - (w**2).sum(axis=0) / sw
         tau2 = np.maximum((q - (p - 1)) / c, 0.0)
-        tau2 = 10 ** (FractionalOctave(TAU_SMOOTHING).apply(
+        tau2 = 10 ** (FractionalOctave(tau_fraction).apply(
             FrequencyResponse(freqs, 10 * np.log10(np.maximum(tau2, 1e-12)))).magnitude_db / 10)
     ws = 1 / (u2 + tau2)
     norm = ws / ws.sum(axis=0)

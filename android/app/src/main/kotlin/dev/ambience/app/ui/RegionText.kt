@@ -4,6 +4,9 @@ import dev.ambience.acoustics.measure.QualityReport
 import dev.ambience.acoustics.measure.RegionQuality
 import dev.ambience.app.measure.NoiseSummary
 import dev.ambience.app.measure.RegionCheck
+import dev.ambience.app.measure.TopUpOffer
+import dev.ambience.acoustics.session.SweepPlan
+import dev.ambience.acoustics.measure.Quality
 
 /** Plain names for the measurement regions (PLAN_002). */
 internal fun regionLabel(name: String) = when (name) {
@@ -40,5 +43,34 @@ internal fun driftLine(q: QualityReport): String? {
     val how = if (method == "sequence") "from sweep timing" else "from the sweep's arrival pattern"
     return "Clock drift ${"%.2f".format(ppm / 1e4)} % corrected ($how)"
 }
+
+/** "Test sound: sweep up to 7.9 kHz, slower through 63–250 Hz where the room is noisy." (ADR_013) */
+internal fun planLine(plan: SweepPlan): String {
+    val top = "sweep up to ${"%.1f".format(plan.sweep.fEnd / 1000)} kHz"
+    val base = if (!plan.shaped) "Test sound: $top. The room is quiet enough that no band needs extra time."
+    else {
+        val seg = plan.sweep.segments()
+        val slow = seg.rate.indices.filter { seg.rate[it] >= 1.25 * plan.sweep.rate }
+        val range = if (slow.isEmpty()) "" else ", slower through ${bandHz(seg.f0[slow.first()])}–${bandHz(seg.f1[slow.last()])} where the room is noisy"
+        "Test sound: $top$range."
+    }
+    val short = plan.regionUDb.filter { (k, v) -> k in Quality.CORRECTED_REGIONS && v > plan.targetDb }.keys
+    return if (short.isEmpty()) base else base + " Room noise may still limit " +
+        short.joinToString(" and ") { regionLabel(it).lowercase() } + "; a follow-up will be offered if needed."
+}
+
+/** Button text for a follow-up playback: "Improve bass (+18 s)". */
+internal fun topUpButton(t: TopUpOffer) = "Improve " + t.regions.joinToString(" and ") { regionLabel(it).lowercase() } +
+    " (+${"%.0f".format(t.durationS)} s)"
+
+/** Why a follow-up is offered and what it should achieve. */
+internal fun topUpLine(t: TopUpOffer): String {
+    val what = t.regions.joinToString(" and ") { regionLabel(it) }
+    val goal = t.regions.joinToString(" · ") { "${regionLabel(it)} ±${fmtSmall(t.predictedDb[it] ?: 0.0)} dB" }
+    return if (t.cause == "noise") "$what limited by room noise: a follow-up playback slower through that range should reach $goal."
+    else "$what changed between sweeps: one more playback averages that and should reach $goal."
+}
+
+private fun bandHz(f: Double) = if (f >= 1000) "${"%.1f".format(f / 1000)} kHz" else "${"%.0f".format(f)} Hz"
 
 private fun fmtSmall(v: Double) = if (v < 0.05) "<0.1" else "%.1f".format(v)

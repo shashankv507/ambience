@@ -13,6 +13,10 @@ import kotlin.math.pow
 import dev.ambience.acoustics.response.PowerAverage
 import dev.ambience.acoustics.session.Measurement
 import dev.ambience.acoustics.session.MeasurementSession
+import dev.ambience.acoustics.session.Planner
+import dev.ambience.acoustics.session.TopUp
+import dev.ambience.acoustics.measure.SweepSequence
+import dev.ambience.app.ui.planLine
 import dev.ambience.acoustics.session.RoomProfile
 import dev.ambience.acoustics.session.SessionConfig
 import dev.ambience.acoustics.session.RegionVerifier
@@ -49,11 +53,14 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
     private val recordingsDir = File(app.filesDir, "measurements/$stamp")
     private val device = graph.active.value.device
     private val session = MeasurementSession(
-        SessionConfig(excitation = Sweeps.MEASUREMENT),
+        SessionConfig(excitation = Sweeps.MEASUREMENT_BASE),
         device = mapOf("output" to device.name, "output_key" to device.key, "phone" to Build.MODEL),
     )
     private var profile: RoomProfile? = null
     private var levelChecks = 0
+    /** The measurement sweep planned from the latest level check (ADR_013); plain until then. */
+    private var planned: SweepSequence = Sweeps.MEASUREMENT_SEQUENCE
+    private val topUps = mutableMapOf<String, TopUp>()
 
     private val _ui = MutableStateFlow(MeasureUi(outputName = device.name, micDescription = describeMic()))
     val ui: StateFlow<MeasureUi> = _ui
@@ -70,21 +77,46 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
         levelChecks += 1
         save(rec, "Level check $levelChecks")
         android.util.Log.i("Ambience", "level check $levelChecks: ${level.verdict} playback=$playback quality=${m.quality}")
-        _ui.update { it.copy(step = Step.LEVEL, level = level) }
+        // Plan the measurement sweep from this recording, unless it heard nothing usable.
+        val plan = if (level.verdict == LevelVerdict.NO_SIGNAL || level.verdict == LevelVerdict.TOO_LOUD) null else
+            withContext(Dispatchers.Default) {
+                runCatching { Planner.planSweep(Sweeps.MEASUREMENT_BASE, m, Sweeps.MEASUREMENT_SEQUENCE.repeats) }.getOrNull()
+            }
+        planned = Sweeps.MEASUREMENT_SEQUENCE.copy(sweep = plan?.sweep ?: Sweeps.MEASUREMENT_BASE)
+        android.util.Log.i("Ambience", "sweep plan: shaped=${plan?.shaped} weights=${plan?.sweep?.shapeWeights} predicted=${plan?.regionUDb}")
+        _ui.update { it.copy(step = Step.LEVEL, level = level, sweepPlan = plan?.let(::planLine)) }
     }
 
     fun measurePosition() = run("Measuring position ${session.measurements.size + 1}…") {
-        val seq = Sweeps.MEASUREMENT_SEQUENCE
+        val seq = planned
         val rec = sweep(seq.signal(), seq.fs, bypass = true)
         val label = "Position ${session.measurements.size + 1}"
         val m = withContext(Dispatchers.Default) { session.processSequence(rec.samples, rec.fs, seq, label) }
         android.util.Log.i("Ambience", "$label: sweeps=${m.quality.sweeps} spread=${m.quality.repeatRmsDb} delay=${m.quality.delayS} issues=${m.quality.issues}")
         save(rec, label)
         session.add(m)
+        offerTopUp(m)
         refreshPositions()
     }
 
-    fun removePosition(label: String) { session.remove(label); refreshPositions() }
+    /** Plays the follow-up offered for [label] and merges it into that position (ADR_013). */
+    fun topUp(label: String) = run("Improving $label…") {
+        val t = topUps[label] ?: return@run
+        val rec = sweep(t.sequence.signal(), t.sequence.fs, bypass = true)
+        val m = withContext(Dispatchers.Default) { session.addTopUp(label, rec.samples, rec.fs, t.sequence) }
+        android.util.Log.i("Ambience", "$label top-up (${t.cause}, ${t.regions}): predicted=${t.regionUDb} got=${m.quality.regions.associate { it.name to it.uncertaintyDb }}")
+        save(rec, "$label top-up ${m.parts.size - 1}")
+        offerTopUp(m)
+        refreshPositions()
+    }
+
+    private suspend fun offerTopUp(m: Measurement) {
+        val t = if (m.parts.size > Sweeps.MAX_TOP_UPS) null else
+            withContext(Dispatchers.Default) { runCatching { Planner.planTopUp(m, Sweeps.MEASUREMENT_SEQUENCE) }.getOrNull() }
+        if (t == null) topUps.remove(m.label) else topUps[m.label] = t
+    }
+
+    fun removePosition(label: String) { session.remove(label); topUps.remove(label); refreshPositions() }
 
     fun analyze(name: String) = run("Analysing the room…") {
         val p = withContext(Dispatchers.Default) { session.buildProfile(name) }
@@ -117,11 +149,11 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
         val tone = p.tone?.filters?.takeIf { it.filters.isNotEmpty() }
         val layers = listOfNotNull(Layers.correction(p.correction), tone?.let { Layers.tone(it) })
         val curve = Chain.combine(ChainConfig(layers, state.safety))
-        val seq = Sweeps.MEASUREMENT_SEQUENCE
+        val seq = planned
         val rec = sweep(seq.signal(), seq.fs, bypass = false, config = DynamicsProcessingRenderer(nBands = state.bandCount).render(curve))
         save(rec, "Verification")
         val v = withContext(Dispatchers.Default) {
-            val m = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT)).processSequence(rec.samples, rec.fs, seq, "Verification")
+            val m = MeasurementSession(SessionConfig(excitation = Sweeps.MEASUREMENT_BASE)).processSequence(rec.samples, rec.fs, seq, "Verification")
             val after = PowerAverage.combine(listOf(m.response))
             val result = Verification.verify(p, after, includeTone = tone != null)
             val toneCheck = p.tone?.takeIf { tone != null }?.let { t ->
@@ -206,7 +238,8 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun Measurement.toResult(): PositionResult {
         val smoothed = dev.ambience.acoustics.response.FractionalOctave(12.0).apply(response)
-        return PositionResult(label, quality, Curve(smoothed.freqs, smoothed.db))
+        val offer = topUps[label]?.let { TopUpOffer(it.regions, it.cause, it.durationS, it.regionUDb) }
+        return PositionResult(label, quality, Curve(smoothed.freqs, smoothed.db), offer, maxOf(parts.size, 1))
     }
 
     private suspend fun save(rec: Recording, label: String) = withContext(Dispatchers.IO) {

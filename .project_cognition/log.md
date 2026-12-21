@@ -95,3 +95,17 @@ Append entries; do not edit or remove past entries.
 - Built drift compensation (analytic stretched sweep + frequency relabel; band-arrival estimator; sweep-to-sweep estimator for sequences, which avoids the speaker's group-delay bias, ~150 ppm on the Thump). On the real runs: bass pair difference 1.99 → 0.72 dB, treble 2.57 → 1.69 dB.
 - FDW not adopted as default. The `RegionWindow` prototype stays in the scratchpad; to be revisited with P5 data.
 - Next: P4 smart sweep. On the device: install, check that the drift line appears (expect ~0.2 % on the TD-17), and rerun the engine check to confirm the repeatability gain live.
+
+## 2026-12-21 — PLAN_002 P4: smart sweep, scoped by the real data (ADR_013)
+- First split the real uncertainty: on the TD-17 → Thump chain room noise adds ~0.02 dB per region, while sweep-to-sweep variation is 0.07–0.39 dB. A noise-shaped sweep cannot help there, so the planner was built to do no harm: on the real data it returns the plain sweep. In simulation with noise-limited bass it gives 0.98 → 0.68 dB, and a planned top-up 0.55 dB (0.52 predicted).
+- Found in the 8-sweep stability run:
+  - sweep-to-sweep differences grow with time lag (slow drift), and averaging more consecutive sweeps barely helps;
+  - single mid outlier sweeps (1.4 dB);
+  - the first sweep after the warm-up is 0.8 dB quiet (the BT sink is still ramping);
+  - P1's two-sweep uncertainty was ~25 % low (the median of 1-dof estimates). Fixed by pooling the variance over 1/3 octave.
+- Pitfalls:
+  - Merging playbacks without level alignment made a 0.8 dB ramp look like 0.36 dB of bass uncertainty.
+  - The shaped-sweep drift estimate was 14 % low until the d·L(f) term (frequency scaling × local rate) was modelled. It is constant for plain sweeps, so it never showed before.
+- Band limit set at ~8 kHz (not 5): the tone fit's smoothing and the 4 kHz drift band need data above 5 kHz.
+- Next: P5 (periodic pink / multitone, distortion, SBC cross-excitation, FDW revisit). Worth adding: robust outlier-rejecting sweep averaging. On the device: install P1–P4, confirm the plan line says "plain" on the TD-17, try a top-up, test sweep length against repeatability, and the Go 3 hall retest.
+

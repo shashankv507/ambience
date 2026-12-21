@@ -117,6 +117,7 @@ private fun LevelStep(vm: MeasureViewModel, ui: MeasureUi) {
         val low = lvl.lowSnrDb?.let { s -> " · above noise from ${"%.0f".format(lvl.lowestBandHz)} Hz: ${"%.0f".format(s)} dB" } ?: ""
         Text("Peak ${"%.0f".format(lvl.peakDbfs)} dBFS$low", style = MaterialTheme.typography.bodySmall)
         ui.noise?.let { n -> noiseLines(n).forEach { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) } }
+        ui.sweepPlan?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
             OutlinedButton(vm::checkLevel, enabled = ui.busy == null) { Text("Test again") }
             Button({ vm.goTo(Step.POSITIONS) }, enabled = ui.busy == null && lvl.verdict != LevelVerdict.NO_SIGNAL && lvl.verdict != LevelVerdict.TOO_LOUD) {
@@ -157,6 +158,11 @@ private fun PositionsStep(vm: MeasureViewModel, ui: MeasureUi) {
                         uncertaintyLine(p.quality.regions)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         driftLine(p.quality)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         p.quality.issues.forEach { Text(it, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall) }
+                        if (p.playbacks > 1) Text("${p.playbacks} playbacks merged", style = MaterialTheme.typography.bodySmall)
+                        p.topUp?.let { t ->
+                            Text(topUpLine(t), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                            OutlinedButton({ vm.topUp(p.label) }, enabled = ui.busy == null) { Text(topUpButton(t)) }
+                        }
                     }
                     TextButton({ vm.removePosition(p.label) }, enabled = ui.busy == null) { Text("Remove") }
                 }

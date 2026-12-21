@@ -79,8 +79,30 @@ object Drift {
         }
     }
 
+    const val BAND_TIME_POINTS = 400
+
+    /**
+     * What each band's arrival shift is proportional to: on a recording stretched by (1 + d), frequency f
+     * arrives d·(t(f) + L(f)) late. Plain sweep: t(fc) (the rest is a constant the intercept absorbs).
+     * Shaped sweep: the band's cos²-weighted mean over linear frequency, as [bandArrivals] weights it (ADR_013).
+     */
+    fun bandTimes(sweep: LogSweep, bands: List<Double>): DoubleArray {
+        if (!sweep.shaped) return DoubleArray(bands.size) { sweep.timeAt(bands[it]) }
+        val seg = sweep.segments()
+        return DoubleArray(bands.size) { b ->
+            val fc = bands[b]
+            var sw = 0.0; var swt = 0.0
+            for (i in 0 until BAND_TIME_POINTS) {
+                val f = fc / 2 + (fc * 2 - fc / 2) * i / (BAND_TIME_POINTS - 1)
+                val w = cos(PI / 2 * log2(f / fc)).pow(2)
+                sw += w; swt += w * (seg.timeAt(f) + seg.rateAt(f))
+            }
+            swt / sw
+        }
+    }
+
     private fun fit(sweep: LogSweep, bands: List<Double>, arrivals: DoubleArray): Pair<Double, Double> {
-        val t = DoubleArray(bands.size) { sweep.rate * ln(bands[it] / sweep.fStart) }
+        val t = bandTimes(sweep, bands)
         val (slope, icept) = Signal.polyfit1(t, arrivals)
         val resid = sqrt(t.indices.sumOf { (arrivals[it] - (slope * t[it] + icept)).pow(2) } / t.size)
         return slope to resid

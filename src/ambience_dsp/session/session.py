@@ -13,6 +13,7 @@ import numpy as np
 from ..analysis import AnalysisContext, AnalysisReport, AnalysisSettings, RoomInfo, analyze
 from ..analysis.runner import DEFAULT_PASSES
 from ..core.grid import DEFAULT_GRID, FrequencyGrid
+from ..core.regions import DEFAULT_REGIONS, Region
 from ..core.types import FrequencyResponse, ImpulseResponse
 from ..fitting import FitConstraints, Fitter, PeqFitter, TonalSettings, fit_tone
 from ..measurement import (
@@ -22,13 +23,20 @@ from ..measurement import (
 from ..measurement.drift import MAX_DRIFT, DriftEstimate, estimate_drift, sequence_drift
 from ..measurement.quality import region_issues
 from ..measurement.noise import NoiseProfile, noise_profile
-from ..measurement.uncertainty import noise_floor_db, region_quality, regional, uncertainty_db, window_energy
+from ..measurement.uncertainty import noise_floor_db, region_quality, regional, window_energy
 from .combine import WeightedAverage, weighted_average
 from ..response import (
     Averager, FractionalOctave, MicCalibration, PowerAverage, RoomEqSmoothing, Smoother, TimeWindow, Window, ir_to_response,
 )
 from ..targets import HouseCurve, RolloffTarget, TargetCurve, align
+from .measurement import Measurement, merge
 from .profile import RoomProfile
+
+
+def swept_regions(sweep: LogSweep, regions: Sequence[Region] = DEFAULT_REGIONS) -> tuple[Region, ...]:
+    """The regions a sweep measures, clipped to its range (a band-limited sweep has no top treble)."""
+    return tuple(replace(r, f_lo=max(r.f_lo, sweep.f_start), f_hi=min(r.f_hi, sweep.f_end))
+                 for r in regions if r.f_lo < sweep.f_end and r.f_hi > sweep.f_start)
 
 
 def _with_drift(q: QualityReport, dr: DriftEstimate | None) -> QualityReport:
@@ -48,31 +56,6 @@ class SessionConfig:
     thresholds: QualityThresholds = field(default_factory=QualityThresholds)
     analysis: AnalysisSettings = field(default_factory=AnalysisSettings)
     compensate_drift: bool = True  # estimate and remove recorder clock drift (ADR_012)
-
-
-@dataclass(frozen=True, eq=False)
-class Measurement:
-    label: str
-    ir: ImpulseResponse
-    response: FrequencyResponse
-    quality: QualityReport
-    noise_floor_db: np.ndarray | None = None  # expected single-sweep noise magnitude on the response grid (ADR_010)
-    t_eff_s: np.ndarray | None = None         # effective analysis-window length per frequency
-    sweeps_db: np.ndarray | None = None       # per-sweep magnitudes (N×F) when repeated sweeps were averaged
-    n_avg: int = 1
-
-    def regional_uncertainty_db(self) -> np.ndarray | None:
-        """Uncertainty at each region's own resolution (bass 1/12 octave … treble 1/3)."""
-        if self.noise_floor_db is None:
-            return None
-        return regional(self.response.freqs, self.uncertainty_db)
-
-    def uncertainty_db(self, fraction: float) -> np.ndarray | None:
-        """1-σ uncertainty of the 1/fraction-octave-smoothed response (None without a noise model)."""
-        if self.noise_floor_db is None or self.t_eff_s is None:
-            return None
-        return uncertainty_db(self.response.freqs, self.response.magnitude_db, self.noise_floor_db, self.t_eff_s,
-                              fraction, self.n_avg, self.sweeps_db)
 
 
 @dataclass(frozen=True)
@@ -117,7 +100,7 @@ class MeasurementSession:
         ir = sw.extract_ir(rec, self.config.ir_length_s)
         quality = _with_drift(assess(rec, ir, sw.fs, sw.pre_silence_s, self.config.thresholds, sweep=sw), dr)
         noise = self._noise_model(sw, [rec], [ir]) if isinstance(ex, LogSweep) else None
-        return self._add(ir, quality, label, noise=noise, drift=dr.drift if dr else 0.0)
+        return self._append(self._build(ir, quality, label, noise=noise, drift=dr.drift if dr else 0.0, sweep=ex))
 
     def add_sequence(self, recording: np.ndarray, fs: int, sequence: SweepSequence, label: str | None = None,
                      channel: int | None = None) -> Measurement:
@@ -126,6 +109,20 @@ class MeasurementSession:
         IRs are averaged coherently when their arrivals coincide (noise falls by 10·log10(N) dB);
         otherwise the per-sweep responses are power-averaged. Quality reports the spread between sweeps.
         """
+        return self._append(self._sequence(recording, fs, sequence, label, channel))
+
+    def add_top_up(self, label: str, recording: np.ndarray, fs: int, sequence: SweepSequence,
+                   channel: int | None = None) -> Measurement:
+        """Merge a targeted top-up playback (:func:`plan_top_up`) into the position ``label`` (ADR_013)."""
+        i = next((k for k, m in enumerate(self.measurements) if m.label == label), None)
+        if i is None:
+            raise ValueError(f"no measurement labelled {label!r}")
+        part = self._sequence(recording, fs, sequence, label, channel)
+        self.measurements[i] = merge(self.measurements[i], part, self.config.thresholds)
+        return self.measurements[i]
+
+    def _sequence(self, recording: np.ndarray, fs: int, sequence: SweepSequence, label: str | None,
+                  channel: int | None) -> Measurement:
         nominal = sequence.sweep
         rec = condition(recording, fs, nominal.fs, channel)
         segs = sequence.segments(rec)
@@ -156,14 +153,14 @@ class MeasurementSession:
                                             sweeps=len(irs), repeat_rms_db=spread), dr)
         noise = self._noise_model(sw, segs, irs, np.array([r.magnitude_db for r in per_sweep]))
         if avg_ir is not None:
-            return self._add(avg_ir, quality, label, noise=noise, drift=drift)
+            return self._build(avg_ir, quality, label, noise=noise, drift=drift, sweep=nominal)
         resp = PowerAverage().combine(per_sweep)
-        return self._add(irs[0], quality, label, response=resp, noise=noise, drift=drift)
+        return self._build(irs[0], quality, label, response=resp, noise=noise, drift=drift, sweep=nominal)
 
     def add_impulse_response(self, ir: ImpulseResponse, label: str | None = None) -> Measurement:
         snr = ir_snr_db(ir)
         issues = () if snr >= self.config.thresholds.min_peak_snr_db else (f"Low signal-to-noise ratio ({snr:.0f} dB).",)
-        return self._add(ir, QualityReport(0.0, 0.0, snr, {}, ir.delay_s, issues), label)
+        return self._append(self._build(ir, QualityReport(0.0, 0.0, snr, {}, ir.delay_s, issues), label))
 
     def set_noise(self, recording: np.ndarray, fs: int, channel: int | None = None) -> NoiseProfile:
         """Profile a few seconds of room silence captured before measuring (reported; P4 uses it to plan sweeps)."""
@@ -191,14 +188,14 @@ class MeasurementSession:
         r = ir_to_response(ir, self._freqs / (1 + drift), self.config.window)
         return FrequencyResponse(self._freqs, r.magnitude_db, r.phase_rad, {**r.meta, "drift": drift})
 
-    def _add(self, ir: ImpulseResponse, quality: QualityReport, label: str | None,
-             response: FrequencyResponse | None = None, noise: "_NoiseModel | None" = None,
-             drift: float = 0.0) -> Measurement:
+    def _build(self, ir: ImpulseResponse, quality: QualityReport, label: str | None,
+               response: FrequencyResponse | None = None, noise: "_NoiseModel | None" = None,
+               drift: float = 0.0, sweep: LogSweep | None = None) -> Measurement:
         resp = response if response is not None else self._response(ir, drift)
         floor = sweeps = None
         if noise is not None:
             regions = region_quality(self._freqs, resp.magnitude_db, noise.floor_db, noise.t_eff_s, noise.n_avg,
-                                     noise.sweeps_db)
+                                     noise.sweeps_db, swept_regions(sweep) if sweep is not None else DEFAULT_REGIONS)
             quality = replace(quality, regions=regions,
                               issues=tuple(quality.issues) + region_issues(regions, self.config.thresholds))
             floor, sweeps = noise.floor_db, noise.sweeps_db
@@ -207,8 +204,11 @@ class MeasurementSession:
             resp = self.calibration.apply(resp)
             floor = None if floor is None else floor + shift
             sweeps = None if sweeps is None else sweeps + shift
-        m = Measurement(label or f"Position {len(self.measurements) + 1}", ir, resp, quality,
-                        floor, None if noise is None else noise.t_eff_s, sweeps, 1 if noise is None else noise.n_avg)
+        return Measurement(label or f"Position {len(self.measurements) + 1}", ir, resp, quality,
+                           floor, None if noise is None else noise.t_eff_s, sweeps, 1 if noise is None else noise.n_avg,
+                           sweep=sweep)
+
+    def _append(self, m: Measurement) -> Measurement:
         self.measurements.append(m)
         return m
 

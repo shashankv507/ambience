@@ -136,8 +136,8 @@ def swept_band_snr_db(recording: np.ndarray, arrival: int, noise: np.ndarray, fs
         lo, hi = fc / np.sqrt(2), fc * np.sqrt(2)
         if hi >= fs / 2 or hi <= sweep.f_start or lo >= sweep.f_end:
             continue
-        t0 = sweep.rate * np.log(max(lo, sweep.f_start) / sweep.f_start)
-        t1 = sweep.rate * np.log(min(hi, sweep.f_end) / sweep.f_start) + tail_s
+        t0 = float(sweep.time_at(max(lo, sweep.f_start)))
+        t1 = float(sweep.time_at(min(hi, sweep.f_end))) + tail_s
         seg = recording[arrival + int(t0 * fs): arrival + int(t1 * fs)]
         if seg.size < fs // 20:
             continue

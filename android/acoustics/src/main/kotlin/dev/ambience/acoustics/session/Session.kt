@@ -8,6 +8,8 @@ import dev.ambience.acoustics.analysis.AnalysisSettings
 import dev.ambience.acoustics.analysis.RoomInfo
 import dev.ambience.acoustics.core.FrequencyResponse
 import dev.ambience.acoustics.core.ImpulseResponse
+import dev.ambience.acoustics.core.Region
+import dev.ambience.acoustics.core.Regions
 import dev.ambience.acoustics.fit.FitConstraints
 import dev.ambience.acoustics.fit.Fitter
 import dev.ambience.acoustics.fit.PeqFitter
@@ -56,34 +58,13 @@ data class SessionConfig(
     val compensateDrift: Boolean = true,
 )
 
+/** The regions a sweep measures, clipped to its range (a band-limited sweep has no top treble). */
+fun sweptRegions(sweep: LogSweep, regions: List<Region> = Regions.DEFAULT): List<Region> =
+    regions.filter { it.fLo < sweep.fEnd && it.fHi > sweep.fStart }
+        .map { it.copy(fLo = maxOf(it.fLo, sweep.fStart), fHi = minOf(it.fHi, sweep.fEnd)) }
+
 private fun QualityReport.withDrift(dr: DriftEstimate?): QualityReport =
     if (dr == null || dr.bands == 0) this else copy(driftPpm = dr.ppm, driftMethod = if (dr.applied) dr.method else null)
-
-class Measurement(
-    val label: String,
-    val ir: ImpulseResponse,
-    val response: FrequencyResponse,
-    val quality: QualityReport,
-    /** Expected single-sweep noise magnitude on the response grid (ADR_010). */
-    val noiseFloorDb: DoubleArray? = null,
-    val tEffS: DoubleArray? = null,
-    /** Per-sweep magnitudes when repeated sweeps were averaged. */
-    val sweepsDb: List<DoubleArray>? = null,
-    val nAvg: Int = 1,
-) {
-    /** Uncertainty at each region's own resolution (bass 1/12 octave … treble 1/3). */
-    fun regionalUncertaintyDb(): DoubleArray? {
-        if (noiseFloorDb == null) return null
-        return Uncertainty.regional(response.freqs) { uncertaintyDb(it)!! }
-    }
-
-    /** 1-σ uncertainty of the 1/fraction-octave-smoothed response (null without a noise model). */
-    fun uncertaintyDb(fraction: Double): DoubleArray? {
-        val floor = noiseFloorDb ?: return null
-        val t = tEffS ?: return null
-        return Uncertainty.uncertaintyDb(response.freqs, response.db, floor, t, fraction, nAvg, sweepsDb)
-    }
-}
 
 private class NoiseModel(val floorDb: DoubleArray, val tEffS: DoubleArray, val sweepsDb: List<DoubleArray>?, val nAvg: Int)
 
@@ -118,7 +99,7 @@ class MeasurementSession(
         val sw = if (dr != null) ex.stretched(dr.drift) else ex
         val ir = sw.extractIr(rec, config.irLengthS)
         val quality = Quality.assess(rec, ir, sw.fs, sw.preSilenceS, config.thresholds, sweep = sw).withDrift(dr)
-        return finish(label, ir, response(ir, dr?.drift ?: 0.0), quality, noiseModel(sw, listOf(rec), listOf(ir), null))
+        return finish(label, ir, response(ir, dr?.drift ?: 0.0), quality, noiseModel(sw, listOf(rec), listOf(ir), null), ex)
     }
 
     /** Profile a few seconds of room silence captured before measuring (reported; P4 plans sweeps from it). */
@@ -142,8 +123,10 @@ class MeasurementSession(
         return NoiseModel(floor, energy.tEffS, sweepsDb?.takeIf { it.size > 1 }, irs.size)
     }
 
-    private fun finish(label: String, ir: ImpulseResponse, response: FrequencyResponse, quality: QualityReport, noise: NoiseModel): Measurement {
-        val regions = Uncertainty.regionQuality(freqs, response.db, noise.floorDb, noise.tEffS, noise.nAvg, noise.sweepsDb)
+    private fun finish(label: String, ir: ImpulseResponse, response: FrequencyResponse, quality: QualityReport, noise: NoiseModel,
+                       sweep: LogSweep): Measurement {
+        val regions = Uncertainty.regionQuality(freqs, response.db, noise.floorDb, noise.tEffS, noise.nAvg, noise.sweepsDb,
+            sweptRegions(sweep))
         var resp = response
         var floor = noise.floorDb
         var sweeps = noise.sweepsDb
@@ -155,7 +138,7 @@ class MeasurementSession(
             sweeps = sweeps?.map { s -> DoubleArray(s.size) { s[it] + shift[it] } }
         }
         val q = quality.copy(regions = regions, issues = quality.issues + Quality.regionIssues(regions, config.thresholds))
-        return Measurement(label, ir, resp, q, floor, noise.tEffS, sweeps, noise.nAvg)
+        return Measurement(label, ir, resp, q, floor, noise.tEffS, sweeps, noise.nAvg, sweep = sweep)
     }
 
     /**
@@ -192,7 +175,15 @@ class MeasurementSession(
         val issues = Quality.issues(pk, clip, snr, bands.mapKeys { it.key.toDouble() }, config.thresholds)  // repeats: per region
         val quality = QualityReport(pk, clip, snr, bands, ir.delayS, issues, irs.size, spread).withDrift(dr)
         val resp = if (avgIr != null) response(avgIr, drift) else PowerAverage.combine(perSweep)
-        return finish(label, ir, resp, quality, noiseModel(sw, segs, irs, perSweep.map { it.db }))
+        return finish(label, ir, resp, quality, noiseModel(sw, segs, irs, perSweep.map { it.db }), nominal)
+    }
+
+    /** Merge a targeted top-up playback ([Planner.planTopUp]) into the position [label] (ADR_013). */
+    fun addTopUp(label: String, recording: DoubleArray, fs: Int, sequence: SweepSequence): Measurement {
+        val i = _measurements.indexOfFirst { it.label == label }
+        require(i >= 0) { "no measurement labelled $label" }
+        val part = processSequence(recording, fs, sequence, label)
+        return Merge.merge(_measurements[i], part, config.thresholds).also { _measurements[i] = it }
     }
 
     /**

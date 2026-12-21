@@ -26,11 +26,13 @@ from ambience_dsp.filters import HIGH_SHELF, PEAKING, FilterSet, FilterSpec
 from ambience_dsp.fitting import FitConstraints, PeqFitter, TonalSettings, fit_tone, tonal_constraints
 from ambience_dsp.io.wav import read_wav, write_wav
 from ambience_dsp.measurement import LogSweep, SweepSequence, assess
-from ambience_dsp.measurement.drift import band_arrivals, estimate_drift, usable_bands
+from ambience_dsp.measurement.drift import band_arrivals, band_times, estimate_drift, usable_bands
 from ambience_dsp.measurement.noise import noise_profile
 from ambience_dsp.response import FractionalOctave, PowerAverage, RoomEqSmoothing, TimeWindow, ir_to_response
 from ambience_dsp.session import MeasurementSession, SessionConfig, derive_constraints, verify_regions, verify_tone
 from ambience_dsp.session.combine import weighted_average
+from ambience_dsp.session.measurement import level_offset_db
+from ambience_dsp.session.plan import band_limited, plan_sweep, plan_top_up, shape_edges
 from ambience_dsp.sim import SimMode, SimulatedRoom, simulate_recording
 from ambience_dsp.targets import HouseCurve, RolloffTarget, align
 
@@ -48,6 +50,66 @@ def peaks_case(x: np.ndarray, prominence: float) -> dict:
     w = signal.peak_widths(x, p, rel_height=0.5) if p.size else (np.array([]),) * 4
     return {"x": x, "prominence": prominence, "peaks": p, "prominences": props["prominences"],
             "left_ips": w[2], "right_ips": w[3]}
+
+
+def brown_noise(n: int, level_db: float, seed: int) -> np.ndarray:
+    b, a = signal.butter(1, 20 / 24000)
+    y = signal.lfilter(b, a, np.random.default_rng(seed).standard_normal(n))
+    return y / np.std(y) * 10 ** (level_db / 20)
+
+
+def plan_case(out: Path) -> dict:
+    """P4 (ADR_013): shaped sweep, band limit, sweep plan, top-up plan, merged top-up."""
+    base = band_limited(SWEEP, calibrated=False)
+    shaped = replace(base, shape_hz=(80.0, 250.0, 2000.0), shape_weights=(1.0, 4.0, 1.0, 0.5))
+    knot_t = int(float(shaped.time_at(250.0)) * SWEEP.fs)
+    probe = [25.0, 80.0, 100.0, 250.0, 1000.0, 2000.0, 5000.0]
+    sd_path = out / "measurement" / "shaped_drift.wav"
+    write_wav(sd_path, simulate_recording(ROOM, shaped.signal(), delay_s=DELAY_S, drift=0.002, noise_dbfs=-70, seed=14), SWEEP.fs)
+    sd_rec, _ = read_wav(sd_path)
+    sd_est = estimate_drift(shaped, sd_rec)
+    sd_m = MeasurementSession(SessionConfig(excitation=shaped)).add_recording(sd_rec, SWEEP.fs)
+
+    seq = SweepSequence(base, repeats=2)
+    ref_path = out / "measurement" / "plan_reference.wav"
+    x = np.r_[seq.signal(), np.zeros(SWEEP.fs)]
+    write_wav(ref_path, simulate_recording(ROOM, x, delay_s=DELAY_S, noise_dbfs=-100, seed=15, gain_db=-18) + brown_noise(x.size, -28, 115),
+              SWEEP.fs)
+    ref_rec, _ = read_wav(ref_path)
+    s = MeasurementSession(SessionConfig(excitation=base))
+    m = s.add_sequence(ref_rec, SWEEP.fs, seq, "P")
+    plan = plan_sweep(base, m, repeats=2)
+    top = plan_top_up(m, seq)
+    assert plan.shaped and top is not None and top.cause == "noise", (plan.region_u_db, top)
+    top_path = out / "measurement" / "plan_top_up.wav"
+    tx = np.r_[top.sequence.signal(), np.zeros(SWEEP.fs)]
+    write_wav(top_path, simulate_recording(ROOM, tx, delay_s=DELAY_S, noise_dbfs=-100, seed=16, gain_db=-17.5)
+              + brown_noise(tx.size, -28, 116), SWEEP.fs)
+    top_rec, _ = read_wav(top_path)
+    part = MeasurementSession(SessionConfig(excitation=base)).add_sequence(top_rec, SWEEP.fs, top.sequence)
+    merged = s.add_top_up("P", top_rec, SWEEP.fs, top.sequence)
+    return {
+        "base": base.to_dict(),
+        "shaped": {"params": shaped.to_dict(), "body_head": shaped.sweep()[:2000], "body_length": shaped.sweep().size,
+                   "body_at_knot": shaped.sweep()[knot_t - 500: knot_t + 500], "knot_index": knot_t - 500,
+                   "probe_hz": probe, "time_at": shaped.time_at(np.array(probe)), "min_rate": shaped.min_rate,
+                   "bands": usable_bands(shaped), "band_times": band_times(shaped, usable_bands(shaped)),
+                   "stretched_head": shaped.stretched(0.002).sweep()[:2000]},
+        "shaped_drift": {"wav": sd_path.name, "measured": sd_est.measured, "residual_s": sd_est.residual_s,
+                         "applied": sd_est.applied, "response_db": sd_m.response.magnitude_db},
+        "edges": shape_edges(base.f_start, base.f_end),
+        "reference": {"wav": ref_path.name, "response_db": m.response.magnitude_db, "noise_floor_db": m.noise_floor_db,
+                      "regional_u": m.regional_uncertainty_db(), "regions": [r.to_dict() for r in m.quality.regions]},
+        "plan": {"shape_hz": plan.sweep.shape_hz, "shape_weights": plan.sweep.shape_weights,
+                 "predicted_u_db": plan.predicted_u_db, "region_u_db": plan.region_u_db},
+        "top_up": {"repeats": top.sequence.repeats, "cause": top.cause, "regions": list(top.regions),
+                   "shape_hz": top.sequence.sweep.shape_hz, "shape_weights": top.sequence.sweep.shape_weights,
+                   "region_u_db": top.region_u_db, "wav": top_path.name},
+        "merged": {"level_offset_db": level_offset_db(m, part), "response_db": merged.response.magnitude_db,
+                   "regional_u": merged.regional_uncertainty_db(), "uncertainty_6": merged.uncertainty_db(6),
+                   "regions": [r.to_dict() for r in merged.quality.regions], "issues": list(merged.quality.issues),
+                   "sweeps": merged.quality.sweeps},
+    }
 
 
 def main() -> None:
@@ -173,6 +235,7 @@ def main() -> None:
         "noise": noise_case,
         "weighted": weighted_case,
         "drift": drift_case,
+        "plan": plan_case(out),
         "sequence": {"params": seq.to_dict(), "wav": seq_path.name, "signal_length": seq.signal().size,
                      "segment_lengths": [x.size for x in seq.segments(seq_rec)], "response_db": sm.response.magnitude_db,
                      "ir_head": sm.ir.samples[:2400], "peak_index": sm.ir.peak_index, "delay_s": sm.ir.delay_s,

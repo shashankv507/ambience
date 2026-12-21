@@ -100,8 +100,8 @@ object Quality {
         for (fc in centers) {
             val lo = fc / sqrt(2.0); val hi = fc * sqrt(2.0)
             if (hi >= fs / 2.0 || hi <= sweep.fStart || lo >= sweep.fEnd) continue
-            val t0 = sweep.rate * ln(max(lo, sweep.fStart) / sweep.fStart)
-            val t1 = sweep.rate * ln(min(hi, sweep.fEnd) / sweep.fStart) + tailS
+            val t0 = sweep.timeAt(max(lo, sweep.fStart))
+            val t1 = sweep.timeAt(min(hi, sweep.fEnd)) + tailS
             val a = min(arrival + (t0 * fs).toInt(), recording.size)
             val b = min(arrival + (t1 * fs).toInt(), recording.size)
             if (b - a < fs / 20) continue

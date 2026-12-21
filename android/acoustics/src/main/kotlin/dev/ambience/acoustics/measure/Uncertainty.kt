@@ -24,6 +24,14 @@ class WindowEnergy(val sumSq: DoubleArray, val tEffS: DoubleArray)
 object Uncertainty {
     val SIGMA_PER_R = 20 / ln(10.0) / sqrt(2.0)
     const val SIGMA_CAP_DB = 6.0
+    /** Sweep-to-sweep variance is pooled over 1/3 octave: per point, 2 sweeps give a 1-dof estimate (ADR_013). */
+    const val REPEAT_POOL = 3.0
+
+    /** Mean of a variance over 1/[fraction] octave around each point (power-mean smoothing of its dB value). */
+    fun pooledVariance(freqs: DoubleArray, variance: DoubleArray, fraction: Double = REPEAT_POOL): DoubleArray {
+        val s = smooth(freqs, DoubleArray(variance.size) { 10 * log10(max(variance[it], 1e-12)) }, fraction)
+        return DoubleArray(s.size) { 10.0.pow(s[it] / 10) }
+    }
 
     fun windowEnergy(window: TimeWindow, ir: ImpulseResponse, freqs: DoubleArray): WindowEnergy {
         val nl = min((window.leftS * ir.fs).roundToInt(), ir.peakIndex)
@@ -60,9 +68,12 @@ object Uncertainty {
         val rs = smooth(freqs, responseDb, fraction); val fl = smooth(freqs, floorDb, fraction)
         val k = cells(freqs, tEffS, fraction)
         val u1 = DoubleArray(freqs.size) { min(SIGMA_PER_R * 10.0.pow(-(rs[it] - fl[it]) / 20), SIGMA_CAP_DB) / sqrt(k[it]) }
-        val rep = if (sweepsDb != null && sweepsDb.size > 1) repeatStdDb(freqs, sweepsDb, fraction) else null
+        val rep2 = if (sweepsDb != null && sweepsDb.size > 1) {
+            val r = repeatStdDb(freqs, sweepsDb, fraction)
+            pooledVariance(freqs, DoubleArray(r.size) { r[it] * r[it] })
+        } else null
         return DoubleArray(freqs.size) {
-            val sys2 = if (rep == null) 0.0 else max(rep[it] * rep[it] - u1[it] * u1[it], 0.0)
+            val sys2 = if (rep2 == null) 0.0 else max(rep2[it] - u1[it] * u1[it], 0.0)
             sqrt((u1[it] * u1[it] + sys2) / max(nAvg, 1))
         }
     }

@@ -63,6 +63,7 @@ Package layout, domain model and the full list of extension points: see `plans/p
 | Per-frequency uncertainty from in-sweep residual noise, reported per region | Honest error bars at the resolution used; leading silence misses bursts | ADR_010 |
 | Random-effects weighted room average; 2σ-gated fitting; per-region verification; region warnings | Correct only what the measurement can confirm; equals plain average when data is good | ADR_011 |
 | Recorder clock-drift compensation via the analytic stretched sweep; FDW not default | Bluetooth drift chirps the IR and clips bass; measured 1.99 → 0.72 dB bass repeatability | ADR_012 |
+| Smart sweep: shaped piecewise-exponential sweeps, no-harm planner from the level check, ~8 kHz band limit, targeted top-ups merged level-aligned; repeat variance pooled over 1/3 octave | Noise is negligible on loud chains (slow drift dominates), so planning must never hurt; two-sweep uncertainty was under-stated | ADR_013 |
 
 ## Constraints
 - Never boost dips; total boost capped (default +3 dB); headroom applied automatically; limiter always on.
@@ -99,3 +100,5 @@ Package layout, domain model and the full list of extension points: see `plans/p
   - PLAN_002 P2 done (ADR_011): uncertainty-weighted room average (random effects), uncertainty-gated PEQ fit (room + tone), per-region verification against the same position, per-region quality warnings, uncertainty stored in profiles; app shows "How sure" on the result and per-region check lines. Python + Kotlin + goldens (`WeightedGoldenTest`).
   - PLAN_002 P3 done (ADR_012): drift estimation (band arrivals; sweep-to-sweep for sequences), compensated deconvolution with `LogSweep.stretched`, frequency relabel, drift-aware sequence slicing, `drift_ppm`/`drift_method` in quality, app line. Python + Kotlin + goldens (`DriftGoldenTest`); earlier goldens bit-identical.
   - 139 Python and 26 Kotlin acoustics tests pass.
+  - PLAN_002 P4 done (ADR_013): `measurement/shape.py` + shaped `LogSweep`, `session/plan.py` (band limit, `plan_sweep`, `plan_top_up`), `session/measurement.py` (`Measurement` with `parts`, level-aligned `merge`), `add_top_up`, `swept_regions`, repeat-variance pooling. Kotlin port (`SweepShape`, `Plan`, `Measurement`, `PlanGoldenTest`). App: band-limited measurement sweep, sweep plan from the level check, "Improve …" top-up per position.
+  - 156 Python and 28 Kotlin acoustics tests pass.
