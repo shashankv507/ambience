@@ -20,8 +20,10 @@ from ..measurement import (
     LogSweep, QualityReport, QualityThresholds, SweepSequence, assess, coherent_average, condition, ir_snr_db, quality_issues,
     repeat_spread_db,
 )
+from ..measurement.distortion import HarmonicDistortion, harmonic_distortion, with_distortion
 from ..measurement.drift import MAX_DRIFT, DriftEstimate, estimate_drift, sequence_drift
-from ..measurement.quality import region_issues
+from ..measurement.quality import distortion_issues, region_issues, rejected_issue
+from ..measurement.robust import MIN_SWEEPS, outlier_sweeps
 from ..measurement.noise import NoiseProfile, noise_profile
 from ..measurement.uncertainty import noise_floor_db, region_quality, regional, window_energy
 from .combine import WeightedAverage, weighted_average
@@ -100,7 +102,9 @@ class MeasurementSession:
         ir = sw.extract_ir(rec, self.config.ir_length_s)
         quality = _with_drift(assess(rec, ir, sw.fs, sw.pre_silence_s, self.config.thresholds, sweep=sw), dr)
         noise = self._noise_model(sw, [rec], [ir]) if isinstance(ex, LogSweep) else None
-        return self._append(self._build(ir, quality, label, noise=noise, drift=dr.drift if dr else 0.0, sweep=ex))
+        dist = harmonic_distortion(sw, [rec], [ir.meta["source_peak_index"]], self._freqs)
+        return self._append(self._build(ir, quality, label, noise=noise, drift=dr.drift if dr else 0.0, sweep=ex,
+                                        distortion=dist))
 
     def add_sequence(self, recording: np.ndarray, fs: int, sequence: SweepSequence, label: str | None = None,
                      channel: int | None = None) -> Measurement:
@@ -139,6 +143,12 @@ class MeasurementSession:
         irs = [sw.extract_ir(seg, self.config.ir_length_s) for seg in segs]
         qs = [assess(seg, ir, sw.fs, sw.pre_silence_s, self.config.thresholds, sweep=sw) for seg, ir in zip(segs, irs)]
         per_sweep = [self._response(ir, drift) for ir in irs]
+        total = len(irs)
+        dropped = (outlier_sweeps(self._freqs, np.array([r.magnitude_db for r in per_sweep]), swept_regions(nominal))
+                   if total >= MIN_SWEEPS else ())
+        if dropped:
+            keep = [i for i in range(total) if i not in dropped]
+            segs, irs, qs, per_sweep = ([x[i] for i in keep] for x in (segs, irs, qs, per_sweep))
         spread = repeat_spread_db([FractionalOctave(12).apply(r) for r in per_sweep]) if len(irs) > 1 else None
         avg_ir = coherent_average(irs)
         gain = 10 * np.log10(len(irs)) if avg_ir is not None else 0.0
@@ -148,14 +158,16 @@ class MeasurementSession:
         clip = max(q.clip_fraction for q in qs)
         ir = avg_ir or irs[0]
         snr = ir_snr_db(ir) if avg_ir is not None else float(np.mean([q.ir_snr_db for q in qs]))
-        quality = _with_drift(QualityReport(pk, clip, snr, bands, ir.delay_s,
-                                            quality_issues(pk, clip, snr, bands, self.config.thresholds),  # repeats: per region
-                                            sweeps=len(irs), repeat_rms_db=spread), dr)
+        issues = quality_issues(pk, clip, snr, bands, self.config.thresholds) + rejected_issue(dropped, total)  # repeats: per region
+        quality = _with_drift(QualityReport(pk, clip, snr, bands, ir.delay_s, issues, sweeps=len(irs),
+                                            repeat_rms_db=spread, rejected_sweeps=dropped), dr)
         noise = self._noise_model(sw, segs, irs, np.array([r.magnitude_db for r in per_sweep]))
+        dist = harmonic_distortion(sw, segs, [i.meta["source_peak_index"] for i in irs], self._freqs)
         if avg_ir is not None:
-            return self._build(avg_ir, quality, label, noise=noise, drift=drift, sweep=nominal)
+            return self._build(avg_ir, quality, label, noise=noise, drift=drift, sweep=nominal, distortion=dist)
         resp = PowerAverage().combine(per_sweep)
-        return self._build(irs[0], quality, label, response=resp, noise=noise, drift=drift, sweep=nominal)
+        return self._build(irs[0], quality, label, response=resp, noise=noise, drift=drift, sweep=nominal,
+                           distortion=dist)
 
     def add_impulse_response(self, ir: ImpulseResponse, label: str | None = None) -> Measurement:
         snr = ir_snr_db(ir)
@@ -190,14 +202,17 @@ class MeasurementSession:
 
     def _build(self, ir: ImpulseResponse, quality: QualityReport, label: str | None,
                response: FrequencyResponse | None = None, noise: "_NoiseModel | None" = None,
-               drift: float = 0.0, sweep: LogSweep | None = None) -> Measurement:
+               drift: float = 0.0, sweep: LogSweep | None = None,
+               distortion: HarmonicDistortion | None = None) -> Measurement:
         resp = response if response is not None else self._response(ir, drift)
         floor = sweeps = None
         if noise is not None:
             regions = region_quality(self._freqs, resp.magnitude_db, noise.floor_db, noise.t_eff_s, noise.n_avg,
                                      noise.sweeps_db, swept_regions(sweep) if sweep is not None else DEFAULT_REGIONS)
+            regions = with_distortion(regions, distortion)
             quality = replace(quality, regions=regions,
-                              issues=tuple(quality.issues) + region_issues(regions, self.config.thresholds))
+                              issues=tuple(quality.issues) + region_issues(regions, self.config.thresholds)
+                              + distortion_issues(regions))
             floor, sweeps = noise.floor_db, noise.sweeps_db
         if self.calibration is not None:
             shift = self.calibration.apply(resp).magnitude_db - resp.magnitude_db  # same correction for signal and noise

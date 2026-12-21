@@ -8,7 +8,6 @@ import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.Quality
 import dev.ambience.acoustics.measure.QualityReport
 import dev.ambience.acoustics.measure.QualityThresholds
-import dev.ambience.acoustics.measure.RegionQuality
 import dev.ambience.acoustics.measure.Uncertainty
 import dev.ambience.acoustics.response.FractionalOctave
 import kotlin.math.log10
@@ -121,8 +120,7 @@ object Merge {
             val pq = m.parts.mapNotNull { p -> p.quality.regions.firstOrNull { it.name == rq.name } }
             val snr = 10 * log10(pq.sumOf { 10.0.pow(it.snrDb / 10) })
             val reps = pq.mapNotNull { it.repeatDb }
-            RegionQuality(rq.name, rq.fLo, rq.fHi, rq.fraction, snr, Uncertainty.median(DoubleArray(idx.size) { u[idx[it]] }),
-                reps.minOrNull())
+            rq.copy(snrDb = snr, uncertaintyDb = Uncertainty.median(DoubleArray(idx.size) { u[idx[it]] }), repeatDb = reps.minOrNull())
         }
         val stale = Quality.regionIssues(first.regions, thresholds).toSet()
         val issues = first.issues.filter { it !in stale } + Quality.regionIssues(out, thresholds)

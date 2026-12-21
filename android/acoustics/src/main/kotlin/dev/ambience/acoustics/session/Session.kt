@@ -20,9 +20,12 @@ import dev.ambience.acoustics.measure.DriftEstimate
 import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.Noise
 import dev.ambience.acoustics.measure.NoiseProfile
+import dev.ambience.acoustics.measure.HarmonicDistortion
+import dev.ambience.acoustics.measure.HarmonicDistortions
 import dev.ambience.acoustics.measure.Quality
 import dev.ambience.acoustics.measure.QualityReport
 import dev.ambience.acoustics.measure.QualityThresholds
+import dev.ambience.acoustics.measure.Robust
 import dev.ambience.acoustics.measure.SweepSequence
 import dev.ambience.acoustics.measure.Uncertainty
 import dev.ambience.acoustics.response.Averager
@@ -99,7 +102,8 @@ class MeasurementSession(
         val sw = if (dr != null) ex.stretched(dr.drift) else ex
         val ir = sw.extractIr(rec, config.irLengthS)
         val quality = Quality.assess(rec, ir, sw.fs, sw.preSilenceS, config.thresholds, sweep = sw).withDrift(dr)
-        return finish(label, ir, response(ir, dr?.drift ?: 0.0), quality, noiseModel(sw, listOf(rec), listOf(ir), null), ex)
+        val dist = HarmonicDistortions.measure(sw, listOf(rec), listOf(ir.sourcePeakIndex ?: ir.peakIndex), freqs)
+        return finish(label, ir, response(ir, dr?.drift ?: 0.0), quality, noiseModel(sw, listOf(rec), listOf(ir), null), ex, dist)
     }
 
     /** Profile a few seconds of room silence captured before measuring (reported; P4 plans sweeps from it). */
@@ -124,9 +128,10 @@ class MeasurementSession(
     }
 
     private fun finish(label: String, ir: ImpulseResponse, response: FrequencyResponse, quality: QualityReport, noise: NoiseModel,
-                       sweep: LogSweep): Measurement {
-        val regions = Uncertainty.regionQuality(freqs, response.db, noise.floorDb, noise.tEffS, noise.nAvg, noise.sweepsDb,
-            sweptRegions(sweep))
+                       sweep: LogSweep, distortion: HarmonicDistortion? = null): Measurement {
+        val regions = HarmonicDistortions.withDistortion(
+            Uncertainty.regionQuality(freqs, response.db, noise.floorDb, noise.tEffS, noise.nAvg, noise.sweepsDb, sweptRegions(sweep)),
+            distortion)
         var resp = response
         var floor = noise.floorDb
         var sweeps = noise.sweepsDb
@@ -137,7 +142,8 @@ class MeasurementSession(
             floor = DoubleArray(freqs.size) { floor[it] + shift[it] }
             sweeps = sweeps?.map { s -> DoubleArray(s.size) { s[it] + shift[it] } }
         }
-        val q = quality.copy(regions = regions, issues = quality.issues + Quality.regionIssues(regions, config.thresholds))
+        val q = quality.copy(regions = regions, issues = quality.issues + Quality.regionIssues(regions, config.thresholds) +
+            Quality.distortionIssues(regions))
         return Measurement(label, ir, resp, q, floor, noise.tEffS, sweeps, noise.nAvg, sweep = sweep)
     }
 
@@ -161,9 +167,15 @@ class MeasurementSession(
         val drift = dr?.drift ?: 0.0
         val sw = nominal.stretched(drift)
         if (drift != 0.0) segs = sequence.segments(rec, drift)
-        val irs = segs.map { sw.extractIr(it, config.irLengthS) }
-        val qs = segs.indices.map { Quality.assess(segs[it], irs[it], sw.fs, sw.preSilenceS, config.thresholds, sweep = sw) }
-        val perSweep = irs.map { response(it, drift) }
+        var irs = segs.map { sw.extractIr(it, config.irLengthS) }
+        var qs = segs.indices.map { Quality.assess(segs[it], irs[it], sw.fs, sw.preSilenceS, config.thresholds, sweep = sw) }
+        var perSweep = irs.map { response(it, drift) }
+        val total = irs.size
+        val dropped = if (total >= Robust.MIN_SWEEPS) Robust.outliers(freqs, perSweep.map { it.db }, sweptRegions(nominal)) else emptyList()
+        if (dropped.isNotEmpty()) {
+            val keep = (0 until total).filter { it !in dropped }
+            segs = keep.map { segs[it] }; irs = keep.map { irs[it] }; qs = keep.map { qs[it] }; perSweep = keep.map { perSweep[it] }
+        }
         val spread = if (irs.size > 1) SweepSequence.repeatSpreadDb(perSweep.map { FractionalOctave(12.0).apply(it) }) else null
         val avgIr = SweepSequence.coherentAverage(irs)
         val gain = if (avgIr != null) 10 * log10(irs.size.toDouble()) else 0.0
@@ -172,10 +184,12 @@ class MeasurementSession(
         val clip = qs.maxOf { it.clipFraction }
         val ir = avgIr ?: irs[0]
         val snr = if (avgIr != null) Quality.irSnrDb(avgIr) else qs.map { it.irSnrDb }.average()
-        val issues = Quality.issues(pk, clip, snr, bands.mapKeys { it.key.toDouble() }, config.thresholds)  // repeats: per region
-        val quality = QualityReport(pk, clip, snr, bands, ir.delayS, issues, irs.size, spread).withDrift(dr)
+        val issues = Quality.issues(pk, clip, snr, bands.mapKeys { it.key.toDouble() }, config.thresholds) +  // repeats: per region
+            Quality.rejectedIssue(dropped, total)
+        val quality = QualityReport(pk, clip, snr, bands, ir.delayS, issues, irs.size, spread, rejectedSweeps = dropped).withDrift(dr)
         val resp = if (avgIr != null) response(avgIr, drift) else PowerAverage.combine(perSweep)
-        return finish(label, ir, resp, quality, noiseModel(sw, segs, irs, perSweep.map { it.db }), nominal)
+        val dist = HarmonicDistortions.measure(sw, segs, irs.map { it.sourcePeakIndex ?: it.peakIndex }, freqs)
+        return finish(label, ir, resp, quality, noiseModel(sw, segs, irs, perSweep.map { it.db }), nominal, dist)
     }
 
     /** Merge a targeted top-up playback ([Planner.planTopUp]) into the position [label] (ADR_013). */

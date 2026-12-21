@@ -12,7 +12,6 @@ import dev.ambience.acoustics.session.EngineCheck
 import dev.ambience.acoustics.session.EngineCheckResult
 import dev.ambience.acoustics.session.MeasurementSession
 import dev.ambience.acoustics.session.SessionConfig
-import dev.ambience.app.EqService
 import dev.ambience.app.graph
 import dev.ambience.audio.Recording
 import dev.ambience.dsp.BandEqConfig
@@ -24,7 +23,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -56,7 +54,7 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _ui.value = EngineCheckUi(busy = "Starting the EQ engine…")
             try {
-                ensureEngineAttached()
+                graph.ensureEngineAttached(getApplication())
                 val limiter = graph.active.value.bands.limiter
                 val test = EngineCheck.testConfig(limiter, graph.engine.status.value.bandCount)
                 // One held output stream for all three, so they meet the same Bluetooth link state.
@@ -122,15 +120,6 @@ class EngineCheckViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun ensureEngineAttached() {
-        if (!graph.repository.state.value.enabled) {
-            graph.repository.updateState { it.copy(enabled = true) }
-            EqService.start(getApplication())
-        }
-        withTimeoutOrNull(4000) {
-            while (graph.engine.status.value.global?.attached != true && graph.engine.status.value.attachedCount == 0) delay(100)
-        }
-    }
 
     private suspend fun save(recs: List<Recording>, r: EngineCheckResult, rep: Double, frameMs: Double): String? = withContext(Dispatchers.IO) {
         runCatching {

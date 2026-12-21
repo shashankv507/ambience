@@ -15,7 +15,7 @@ import numpy as np
 from ..core.regions import DEFAULT_REGIONS, Region
 from ..core.types import FrequencyResponse, ImpulseResponse
 from ..measurement import LogSweep, QualityReport, QualityThresholds
-from ..measurement.quality import RegionQuality, region_issues
+from ..measurement.quality import region_issues
 from ..measurement.uncertainty import regional, uncertainty_db
 from ..response import FractionalOctave
 from .combine import WeightedAverage, weighted_average
@@ -142,9 +142,8 @@ def _merged_quality(m: Measurement, thresholds: QualityThresholds, regions: Sequ
         part_q = [next((x for x in p.quality.regions if x.name == rq.name), None) for p in m.parts]
         snrs = [x.snr_db for x in part_q if x is not None]
         reps = [x.repeat_db for x in part_q if x is not None and x.repeat_db is not None]
-        out.append(RegionQuality(rq.name, rq.f_lo, rq.f_hi, rq.fraction,
-                                 float(10 * np.log10(np.sum(10 ** (np.array(snrs) / 10)))),
-                                 float(np.median(u[sel])), min(reps) if reps else None))
+        out.append(replace(rq, snr_db=float(10 * np.log10(np.sum(10 ** (np.array(snrs) / 10)))),
+                           uncertainty_db=float(np.median(u[sel])), repeat_db=min(reps) if reps else None))
     stale = set(region_issues(first.regions, thresholds))
     issues = tuple(i for i in first.issues if i not in stale) + region_issues(out, thresholds)
     return replace(first, regions=tuple(out), issues=issues, sweeps=sum(p.quality.sweeps for p in m.parts))

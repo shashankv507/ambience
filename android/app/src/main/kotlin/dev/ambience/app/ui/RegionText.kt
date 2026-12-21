@@ -17,6 +17,17 @@ internal fun regionLabel(name: String) = when (name) {
 internal fun uncertaintyLine(regions: List<RegionQuality>): String? = regions.takeIf { it.isNotEmpty() }?.joinToString(
     " · ", prefix = "Accuracy ± ", postfix = " dB") { "${regionLabel(it.name)} ${fmtSmall(it.uncertaintyDb)}" }
 
+/** "Distortion ≤ Bass 2 % · Mids 0.6 %": harmonic distortion during the sweep; "≤" where it is at the noise floor (P5). */
+internal fun distortionLine(regions: List<RegionQuality>): String? {
+    val known = regions.filter { it.distortionPct != null }
+    if (known.isEmpty()) return null
+    return "Speaker distortion: " + known.joinToString(" · ") {
+        "${regionLabel(it.name)} ${if (it.distortionLimited) "≤" else ""}${pct(it.distortionPct!!)}"
+    }
+}
+
+internal fun pct(v: Double) = if (v < 1) "${"%.1f".format(v)} %" else "${"%.0f".format(v)} %"
+
 internal fun noiseLines(n: NoiseSummary): List<String> = buildList {
     add("Room noise: " + n.regionLevelDbfs.joinToString(" · ") { (r, v) -> "${regionLabel(r)} ${"%.0f".format(v)} dBFS" })
     if (n.burstyBandsHz.isNotEmpty()) add(

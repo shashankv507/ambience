@@ -10,7 +10,6 @@ import dev.ambience.acoustics.measure.SweepSequence
 import dev.ambience.acoustics.response.FractionalOctave
 import dev.ambience.acoustics.response.Spectrum
 import dev.ambience.acoustics.response.TimeWindow
-import dev.ambience.app.EqService
 import dev.ambience.app.graph
 import dev.ambience.dsp.BandEqConfig
 import dev.ambience.dsp.Grid
@@ -21,7 +20,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -45,7 +43,7 @@ class StabilityCheckViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _ui.value = StabilityUi(busy = true)
             try {
-                ensureEngineAttached()
+                graph.ensureEngineAttached(getApplication())
                 val seq = SweepSequence(Sweeps.MEASUREMENT, repeats = REPEATS)
                 graph.setOverride(BandEqConfig.bypass(graph.active.value.bands.limiter))
                 val rec = try {
@@ -83,15 +81,6 @@ class StabilityCheckViewModel(app: Application) : AndroidViewModel(app) {
         return kotlin.math.sqrt(d.sumOf { (it - med) * (it - med) } / d.size)
     }
 
-    private suspend fun ensureEngineAttached() {
-        if (!graph.repository.state.value.enabled) {
-            graph.repository.updateState { it.copy(enabled = true) }
-            EqService.start(getApplication())
-        }
-        withTimeoutOrNull(4000) {
-            while (graph.engine.status.value.global?.attached != true && graph.engine.status.value.attachedCount == 0) delay(100)
-        }
-    }
 
     private suspend fun save(x: DoubleArray, fs: Int, source: String, points: List<StabilityPoint>) = withContext(Dispatchers.IO) {
         runCatching {

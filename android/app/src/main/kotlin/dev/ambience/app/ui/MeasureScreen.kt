@@ -156,6 +156,7 @@ private fun PositionsStep(vm: MeasureViewModel, ui: MeasureUi) {
                         val repeat = p.quality.repeatRmsDb?.let { " · ${p.quality.sweeps} sweeps agree within ${"%.1f".format(it)} dB" } ?: ""
                         Text("SNR ${"%.0f".format(p.quality.irSnrDb)} dB$delay$repeat", style = MaterialTheme.typography.bodySmall)
                         uncertaintyLine(p.quality.regions)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        distortionLine(p.quality.regions)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         driftLine(p.quality)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         p.quality.issues.forEach { Text(it, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall) }
                         if (p.playbacks > 1) Text("${p.playbacks} playbacks merged", style = MaterialTheme.typography.bodySmall)

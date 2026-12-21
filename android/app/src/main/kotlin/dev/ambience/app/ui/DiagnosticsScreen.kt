@@ -64,6 +64,7 @@ fun DiagnosticsScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
         }
         EngineCheckSection(active.device.name)
         StabilitySection(active.device.name)
+        ExcitationCheckSection(active.device.name)
         Section("If EQ seems to have no effect") {
             Text(
                 "• Some phones ignore effects on the global mix. Then EQ only applies to apps that announce their " +

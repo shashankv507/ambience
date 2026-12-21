@@ -1,1 +1,1 @@
-{ "phase": "implementation", "command": "plan_002", "note": "P4 done (ADR_013 smart sweep); next P5", "timestamp": "2026-12-21T00:00:00" }
+{ "phase": "implementation", "command": "plan_002", "note": "P5 built (ADR_014); on-device test-sound check pending, gates P6", "timestamp": "2026-12-21T00:00:00" }

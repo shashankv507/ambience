@@ -21,7 +21,6 @@ import dev.ambience.acoustics.session.RoomProfile
 import dev.ambience.acoustics.session.SessionConfig
 import dev.ambience.acoustics.session.RegionVerifier
 import dev.ambience.acoustics.session.Verification
-import dev.ambience.app.EqService
 import dev.ambience.app.graph
 import dev.ambience.audio.Recording
 import dev.ambience.dsp.BandEqConfig
@@ -39,7 +38,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Drives the measurement wizard: level check → positions → analysis → save → verify.
@@ -144,7 +142,7 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-measures at the main position with only the room and tone corrections active, and compares with the predictions. */
     fun verify() = run("Checking the correction…") {
         val p = profile ?: return@run
-        ensureEngineAttached()
+        graph.ensureEngineAttached(getApplication())
         val state = graph.repository.state.value
         val tone = p.tone?.filters?.takeIf { it.filters.isNotEmpty() }
         val layers = listOfNotNull(Layers.correction(p.correction), tone?.let { Layers.tone(it) })
@@ -224,13 +222,6 @@ class MeasureViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(noise = NoiseSummary(regions, bursty, prof.durationS)) }
     }
 
-    private suspend fun ensureEngineAttached() {
-        if (!graph.repository.state.value.enabled) {
-            graph.repository.updateState { it.copy(enabled = true) }
-            EqService.start(getApplication())
-        }
-        withTimeoutOrNull(4000) { while (graph.engine.status.value.global?.attached != true && graph.engine.status.value.attachedCount == 0) delay(100) }
-    }
 
     private fun refreshPositions() = _ui.update { ui ->
         ui.copy(step = Step.POSITIONS, positions = session.measurements.map { it.toResult() })

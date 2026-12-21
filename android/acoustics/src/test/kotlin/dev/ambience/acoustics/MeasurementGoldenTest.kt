@@ -29,6 +29,7 @@ import java.io.File
 import kotlin.math.abs
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
@@ -144,6 +145,9 @@ class MeasurementGoldenTest {
             assertEquals(o.num("uncertainty_db"), got[i].uncertaintyDb, 1e-6 + 1e-3 * got[i].uncertaintyDb)
             val rep = o.getValue("repeat_db").jsonPrimitive.doubleOrNull
             if (rep == null) assertEquals(null, got[i].repeatDb) else assertEquals(rep, got[i].repeatDb!!, 1e-6 + 1e-3 * rep)
+            val dist = o["distortion_pct"]?.jsonPrimitive?.doubleOrNull
+            if (dist == null) assertEquals(null, got[i].distortionPct) else assertEquals(dist, got[i].distortionPct!!, 1e-6 * dist)
+            assertEquals(o["distortion_limited"]?.jsonPrimitive?.boolean ?: false, got[i].distortionLimited)
         }
     }
 

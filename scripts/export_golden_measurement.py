@@ -35,6 +35,7 @@ from ambience_dsp.session.measurement import level_offset_db
 from ambience_dsp.session.plan import band_limited, plan_sweep, plan_top_up, shape_edges
 from ambience_dsp.sim import SimMode, SimulatedRoom, simulate_recording
 from ambience_dsp.targets import HouseCurve, RolloffTarget, align
+from golden_p5 import p5_case
 
 SWEEP = LogSweep(duration_s=2.0, pre_silence_s=0.5, post_silence_s=1.0)
 ROOM = SimulatedRoom(modes=(SimMode(42, 2.5, 10), SimMode(63, 3.5, 12), SimMode(97, 2.0, 9), SimMode(141, 1.5, 8)))
@@ -236,6 +237,7 @@ def main() -> None:
         "weighted": weighted_case,
         "drift": drift_case,
         "plan": plan_case(out),
+        "p5": p5_case(out, ROOM, SWEEP, DELAY_S),
         "sequence": {"params": seq.to_dict(), "wav": seq_path.name, "signal_length": seq.signal().size,
                      "segment_lengths": [x.size for x in seq.segments(seq_rec)], "response_db": sm.response.magnitude_db,
                      "ir_head": sm.ir.samples[:2400], "peak_index": sm.ir.peak_index, "delay_s": sm.ir.delay_s,

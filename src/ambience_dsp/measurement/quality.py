@@ -35,6 +35,8 @@ class RegionQuality:
     snr_db: float               # median smoothed SNR in the region (single sweep)
     uncertainty_db: float       # median uncertainty of the (averaged) measurement at the region's resolution
     repeat_db: float | None     # RMS sweep-to-sweep std at that resolution (None for one sweep)
+    distortion_pct: float | None = None  # median harmonic distortion (orders 2–5) from the sweep (P5); None: not measured
+    distortion_limited: bool = False     # that figure is at the noise floor: the true distortion is at most this
 
     def to_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -42,7 +44,9 @@ class RegionQuality:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "RegionQuality":
         return cls(d["name"], float(d["f_lo"]), float(d["f_hi"]), float(d["fraction"]), float(d["snr_db"]),
-                   float(d["uncertainty_db"]), None if d.get("repeat_db") is None else float(d["repeat_db"]))
+                   float(d["uncertainty_db"]), None if d.get("repeat_db") is None else float(d["repeat_db"]),
+                   None if d.get("distortion_pct") is None else float(d["distortion_pct"]),
+                   bool(d.get("distortion_limited", False)))
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,7 @@ class QualityReport:
     regions: tuple["RegionQuality", ...] = ()  # per-region SNR / uncertainty / repeat spread (PLAN_002)
     drift_ppm: float | None = None        # measured recorder clock drift (ADR_012); None when not estimated
     drift_method: str | None = None       # "sequence" (sweep-to-sweep arrival) or "bands"; None when not applied
+    rejected_sweeps: tuple[int, ...] = ()  # sweeps left out as outliers (P5), 0-based within the playback
 
     @property
     def ok(self) -> bool:
@@ -68,6 +73,7 @@ class QualityReport:
         d["band_snr_db"] = {str(k): v for k, v in self.band_snr_db.items()}
         d["issues"] = list(self.issues)
         d["regions"] = [r.to_dict() for r in self.regions]
+        d["rejected_sweeps"] = list(self.rejected_sweeps)
         return d
 
     @classmethod
@@ -77,7 +83,7 @@ class QualityReport:
             {float(k): v for k, v in d.get("band_snr_db", {}).items()},
             d.get("delay_s"), tuple(d.get("issues", ())), int(d.get("sweeps", 1)), d.get("repeat_rms_db"),
             tuple(RegionQuality.from_dict(r) for r in d.get("regions", ())),
-            d.get("drift_ppm"), d.get("drift_method"),
+            d.get("drift_ppm"), d.get("drift_method"), tuple(int(i) for i in d.get("rejected_sweeps", ())),
         )
 
 
@@ -184,6 +190,7 @@ def assess(recording: np.ndarray, ir: ImpulseResponse, fs: int, pre_silence_s: f
 REGION_LABELS = {"bass": "Bass", "low_mid": "Low mids", "mid": "Mids", "treble": "Treble"}
 CORRECTED_REGIONS = ("bass", "low_mid", "mid")  # treble is not corrected without a calibrated mic
 NOISY_SNR_DB = 30.0  # below this the uncertainty is noise-driven, above it the chain or position changed
+DISTORTION_WARN_PCT = 10.0  # harmonic distortion above this in a corrected region: the test level is too high
 
 
 def region_issues(regions: Sequence["RegionQuality"], thresholds: "QualityThresholds") -> tuple[str, ...]:
@@ -200,6 +207,26 @@ def region_issues(regions: Sequence["RegionQuality"], thresholds: "QualityThresh
             out.append(f"{label} measurement is uncertain (±{r.uncertainty_db:.1f} dB): the repeated sweeps disagree. "
                        "Keep the phone still and the room quiet, then measure again.")
     return tuple(out)
+
+
+def distortion_issues(regions: Sequence["RegionQuality"]) -> tuple[str, ...]:
+    """Corrected regions where the speaker distorted audibly during the sweep (not at the noise floor)."""
+    loud = [r for r in regions if r.name in CORRECTED_REGIONS and r.distortion_pct is not None
+            and not r.distortion_limited and r.distortion_pct > DISTORTION_WARN_PCT]
+    if not loud:
+        return ()
+    worst = max(loud, key=lambda r: r.distortion_pct)
+    names = ", ".join(REGION_LABELS.get(r.name, r.name).lower() for r in loud)
+    return (f"The speaker distorts in the {names} ({worst.distortion_pct:.0f} % in the "
+            f"{REGION_LABELS.get(worst.name, worst.name).lower()}). The measurement is still valid, but lower the "
+            "volume a little: the correction is meant for normal listening levels.",)
+
+
+def rejected_issue(rejected: Sequence[int], total: int) -> tuple[str, ...]:
+    if not rejected:
+        return ()
+    which = ", ".join(str(i + 1) for i in rejected)
+    return (f"Left out sweep {which} of {total}: it disagreed with the others (a glitch in the stream or a noise).",)
 
 
 def quality_issues(pk: float, clip: float, snr: float, bands: dict[float, float], thresholds: QualityThresholds,

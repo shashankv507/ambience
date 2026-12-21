@@ -1,8 +1,8 @@
 """Excitation extension point.
 
 An excitation produces a playback signal and turns a recording of the system's
-output back into an impulse response. Implementations: ``LogSweep`` (v1);
-planned: pink-noise dual-FFT, music-as-reference (needs capture engine).
+output back into an impulse response. Implementations: ``LogSweep`` (v1), ``PeriodicExcitation``
+(pink noise, multitone; P5); planned: music-as-reference (P6).
 """
 from __future__ import annotations
 

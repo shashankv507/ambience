@@ -109,3 +109,16 @@ Append entries; do not edit or remove past entries.
 - Band limit set at ~8 kHz (not 5): the tone fit's smoothing and the 4 kHz drift band need data above 5 kHz.
 - Next: P5 (periodic pink / multitone, distortion, SBC cross-excitation, FDW revisit). Worth adding: robust outlier-rejecting sweep averaging. On the device: install P1–P4, confirm the plan line says "plain" on the TD-17, try a top-up, test sweep length against repeatability, and the Go 3 hall retest.
 
+
+## 2026-12-21 — PLAN_002 P5: alternative excitations, distortion, cross-excitation check (ADR_014)
+- Built periodic pink noise and a log multitone with synchronous averaging. Drift is undone by windowed-sinc resampling, because periodic averaging needs exact periods (0.2 % drift moves each period ~130 samples). In simulation pink matches the sweep to 0.002–0.007 dB, the multitone to 0.003 dB at its tones, and drift is exact to 0.004 ppm.
+- Pitfalls:
+  - The first-pass drift lag was ~3.5 ppm off because drift also scales frequency (27 bins at 10 kHz), which decorrelates the high bins. Fixed with a second pass after resampling.
+  - Parabolic peak interpolation left 0.3 ppm of bias. Fixed with a phase-slope fraction.
+  - Interpolating the sparse multitone onto the grid aliased the room's comb filtering (1.6 dB of spurious difference). It must be compared at the tones.
+  - Outlier deviation must be a median: RMS was dominated by deep nulls (1–2 dB "deviation" in the bass).
+- Real data (8-sweep TD-17/Thump run):
+  - Harmonic distortion is at the floor in every region (~2 %, i.e. not resolvable). The Thump is not distorting at that level.
+  - Outlier rejection picks exactly the two sweeps found by eye in P4 (the sink-ramp first sweep and the mid glitch). That helps the mids (0.58 → 0.31 dB) and was mixed once (low mids 0.16 → 0.39).
+- Diagnostics "Test-sound check" (~39 s) runs sweep + pink + multitone in one playback and saves the recording. This is the SBC test, waiting for the phone.
+- Next on the device: install P1–P5, run the test-sound check on the TD-17/Thump, pull `measurements/excitation-*`. Its verdict gates P6: if pink and sweep differ, music-like excitation is worth building; if they agree, the smart sweep stays. Also pending: plan line, top-up, sweep length vs repeatability, Go 3 hall retest.

@@ -33,6 +33,10 @@ data class RegionQuality(
     @SerialName("snr_db") val snrDb: Double,
     @SerialName("uncertainty_db") val uncertaintyDb: Double,
     @SerialName("repeat_db") val repeatDb: Double? = null,
+    /** Median harmonic distortion (orders 2–5) from the sweep (P5); null when not measured. */
+    @SerialName("distortion_pct") val distortionPct: Double? = null,
+    /** That figure is at the noise floor: the true distortion is at most this. */
+    @SerialName("distortion_limited") val distortionLimited: Boolean = false,
 )
 
 @Serializable
@@ -50,6 +54,8 @@ data class QualityReport(
     @SerialName("drift_ppm") val driftPpm: Double? = null,
     /** "sequence" or "bands" when compensation was applied, else null. */
     @SerialName("drift_method") val driftMethod: String? = null,
+    /** Sweeps left out as outliers (P5), 0-based within the playback. */
+    @SerialName("rejected_sweeps") val rejectedSweeps: List<Int> = emptyList(),
 ) {
     val ok: Boolean get() = issues.isEmpty()
 }
@@ -160,6 +166,7 @@ object Quality {
     val CORRECTED_REGIONS = setOf("bass", "low_mid", "mid")
     /** Below this SNR the uncertainty is noise-driven; above it the chain or position changed. */
     const val NOISY_SNR_DB = 30.0
+    const val DISTORTION_WARN_PCT = 10.0
 
     /** Corrected regions whose uncertainty exceeds the threshold, with the likely cause (Python `region_issues`). */
     fun regionIssues(regions: List<RegionQuality>, thresholds: QualityThresholds): List<String> = regions.mapNotNull { r ->
@@ -174,6 +181,24 @@ object Quality {
                 "Keep the phone still and the room quiet, then measure again."
         }
     }
+
+    /** Corrected regions where the speaker distorted audibly during the sweep (not at the noise floor). */
+    fun distortionIssues(regions: List<RegionQuality>): List<String> {
+        val loud = regions.filter {
+            it.name in CORRECTED_REGIONS && it.distortionPct != null && !it.distortionLimited && it.distortionPct > DISTORTION_WARN_PCT
+        }
+        if (loud.isEmpty()) return emptyList()
+        val worst = loud.maxBy { it.distortionPct!! }
+        val names = loud.joinToString(", ") { (REGION_LABELS[it.name] ?: it.name).lowercase() }
+        return listOf("The speaker distorts in the $names (${"%.0f".format(worst.distortionPct)} % in the " +
+            "${(REGION_LABELS[worst.name] ?: worst.name).lowercase()}). The measurement is still valid, but lower the " +
+            "volume a little: the correction is meant for normal listening levels.")
+    }
+
+    fun rejectedIssue(rejected: List<Int>, total: Int): List<String> =
+        if (rejected.isEmpty()) emptyList()
+        else listOf("Left out sweep ${rejected.joinToString(", ") { (it + 1).toString() }} of $total: it disagreed with " +
+            "the others (a glitch in the stream or a noise).")
 
     private fun fmtG(v: Double) = if (v == Math.floor(v)) v.toLong().toString() else v.toString()
 }
