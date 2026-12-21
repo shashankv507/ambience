@@ -152,13 +152,14 @@ class MeasurementSession(
      * Coherent IR average when arrivals coincide, else power average of per-sweep responses.
      */
     fun processSequence(recording: DoubleArray, fs: Int, sequence: SweepSequence,
-                        label: String = "Position ${_measurements.size + 1}"): Measurement {
+                        label: String = "Position ${_measurements.size + 1}", known: DriftEstimate? = null): Measurement {
         val nominal = sequence.sweep
         require(fs == nominal.fs) { "recording rate $fs Hz differs from sweep rate ${nominal.fs} Hz" }
         val mean = recording.average()
         val rec = DoubleArray(recording.size) { recording[it] - mean }
         var segs = sequence.segments(rec)
-        val dr = if (config.compensateDrift) {
+        // known: the stream's drift when something more accurate already measured it (the excitation check).
+        val dr = if (config.compensateDrift && known != null) known else if (config.compensateDrift) {
             val bands = Drift.estimate(nominal, segs[0], config.irLengthS)
             // Peaks from roughly compensated (compact) IRs; their sweep-to-sweep slope is the whole drift.
             val rough = nominal.stretched(if (abs(bands.measured) <= Drift.MAX_DRIFT) bands.measured else 0.0)

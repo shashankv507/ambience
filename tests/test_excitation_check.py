@@ -24,6 +24,7 @@ def test_a_linear_chain_agrees():
     r = _run(False)
     assert r.verdict == "agree"
     assert all(v == pytest.approx(2000, abs=5) for v in r.drift_ppm.values())
+    assert r.sweep.quality.drift_method == "periodic"  # the sweeps take the stream's drift from the periodic parts
     assert all(abs(rc.pink.median_db) < 0.1 and abs(rc.multitone.median_db) < 0.1 for rc in r.regions)
     assert all(rc.gap.nonlinear_limited for rc in r.regions)
     assert PLAN == ExcitationCheckPlan.from_dict(PLAN.to_dict())

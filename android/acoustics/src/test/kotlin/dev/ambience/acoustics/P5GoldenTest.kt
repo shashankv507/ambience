@@ -108,6 +108,7 @@ class P5GoldenTest {
         assertClose(c.arr("pink_response_db"), res.pinkResponse.db, 1e-6, "pink response")
         for ((k, v) in c.obj("offset_db")) assertEquals("offset $k", v.jsonPrimitive.double, res.offsetDb.getValue(k), 1e-6)
         for ((k, v) in c.obj("drift_ppm")) assertEquals("drift $k", v.jsonPrimitive.double, res.driftPpm.getValue(k), 1e-3)
+        assertEquals("periodic", res.sweep.quality.driftMethod)  // the sweeps take the stream's drift
         val want = c.getValue("regions").jsonArray
         assertEquals(want.size, res.regions.size)
         want.forEachIndexed { i, w ->

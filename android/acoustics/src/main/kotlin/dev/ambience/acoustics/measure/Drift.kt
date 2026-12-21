@@ -135,7 +135,15 @@ object Drift {
         return pos
     }
 
-    /** Drift from sweep-to-sweep arrival shifts (measures the clock directly); falls back to [bands]. */
+    /** Whether a band estimate passed its own tests, whatever its size: only then may it veto [sequence]. */
+    fun cleanFit(bands: DriftEstimate) =
+        bands.bands >= MIN_BANDS && bands.residualS <= MAX_RESIDUAL_S && abs(bands.measured) <= MAX_DRIFT
+
+    /**
+     * Drift from sweep-to-sweep arrival shifts (measures the clock directly); falls back to [bands] when
+     * there is one sweep, arrivals are off a line, or a [cleanFit] band estimate disagrees. A band fit that
+     * failed its own tests cannot veto (on the TD-17 link it overruled a correct 1961 ppm with −11 549).
+     */
     fun sequence(slotSamples: Int, irs: List<ImpulseResponse>, bands: DriftEstimate): DriftEstimate {
         if (irs.size < 2) return bands
         val k = DoubleArray(irs.size) { it * slotSamples.toDouble() }
@@ -143,7 +151,7 @@ object Drift {
         val (slope, icept) = Signal.polyfit1(k, pk)
         val resid = sqrt(k.indices.sumOf { (pk[it] - (slope * k[it] + icept)).pow(2) } / k.size)
         if (abs(slope) > MAX_DRIFT || resid > SEQUENCE_MAX_RESIDUAL ||
-            (bands.bands >= MIN_BANDS && abs(slope - bands.measured) > SEQUENCE_AGREEMENT)) return bands
+            (cleanFit(bands) && abs(slope - bands.measured) > SEQUENCE_AGREEMENT)) return bands
         val applied = abs(slope) >= MIN_DRIFT
         return DriftEstimate(if (applied) slope else 0.0, slope, resid / irs[0].fs, irs.size, applied, "sequence")
     }

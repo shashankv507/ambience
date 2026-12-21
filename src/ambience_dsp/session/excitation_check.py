@@ -22,6 +22,7 @@ import numpy as np
 from ..core.regions import DEFAULT_REGIONS
 from ..core.types import FrequencyResponse
 from ..measurement import LogSweep, SweepSequence, condition
+from ..measurement.drift import DriftEstimate
 from ..measurement.periodic import PeriodicExcitation
 from ..measurement.periodic_analysis import PeriodicResult, analyse_periodic
 from ..response import ir_to_response
@@ -122,15 +123,27 @@ def _sweep_at(m: Measurement, freqs: np.ndarray, config: SessionConfig) -> Frequ
     return FrequencyResponse(np.asarray(freqs, float), r.magnitude_db)
 
 
+def stream_drift(*parts: PeriodicResult) -> DriftEstimate | None:
+    """The playback's clock drift from the periodic parts, for the sweeps that share their stream.
+
+    Lining up repeated periods measures it to ~0.1 ppm (the TD-17 runs agreed to 0.1 ppm), far better
+    than two sweep arrivals can. None when no part's estimate was applied: the sweeps then estimate their
+    own."""
+    applied = [p.drift for p in parts if p.drift.applied]
+    if not applied:
+        return None
+    d = float(np.mean([e.drift for e in applied]))
+    return DriftEstimate(d, d, max(e.residual_s for e in applied), sum(e.bands for e in applied), True, "periodic")
+
+
 def run_check(plan: ExcitationCheckPlan, recording: np.ndarray, fs: int, channel: int | None = None,
               config: SessionConfig | None = None) -> ExcitationCheckResult:
     config = replace(config or SessionConfig(), excitation=plan.sequence.sweep)
     rec = condition(recording, fs, plan.fs, channel)
     s_rec, p_rec, m_rec = plan.slices(rec)
-    session = MeasurementSession(config)
-    m = session.add_sequence(s_rec, plan.fs, plan.sequence)
     pink = analyse_periodic(plan.pink, p_rec, config.compensate_drift)
     mt = analyse_periodic(plan.multitone, m_rec, config.compensate_drift)
+    m = MeasurementSession(config).add_sequence(s_rec, plan.fs, plan.sequence, drift=stream_drift(pink, mt))
 
     grid = m.response.freqs
     pink_resp = ir_to_response(pink.impulse_response(config.ir_length_s), grid, config.window)

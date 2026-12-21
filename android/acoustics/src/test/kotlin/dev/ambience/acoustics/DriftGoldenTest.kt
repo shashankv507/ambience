@@ -1,7 +1,9 @@
 package dev.ambience.acoustics
 
 import dev.ambience.acoustics.io.Wav
+import dev.ambience.acoustics.core.ImpulseResponse
 import dev.ambience.acoustics.measure.Drift
+import dev.ambience.acoustics.measure.DriftEstimate
 import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.SweepSequence
 import dev.ambience.acoustics.session.MeasurementSession
@@ -69,5 +71,23 @@ class DriftGoldenTest {
         var worst = 0.0; var at = -1
         for (i in want.indices) { val x = abs(want[i] - got[i]); if (x > worst) { worst = x; at = i } }
         assertTrue("$what: max diff $worst at $at (tol $tol)", worst <= tol)
+    }
+
+    /** IRs whose recording-sample peaks move by drift·slot per sweep (one tap: no sub-sample part). */
+    private fun arrivals(drift: Double, slot: Int = 360000) = (0 until 2).map { i ->
+        ImpulseResponse(DoubleArray(400).also { it[100] = 1.0 }, 48000, 100, null, 90000 + Math.round(i * slot * drift).toInt())
+    }
+
+    @Test fun failedBandFitCannotVetoTheSweeps() {
+        // The TD-17 case: band arrivals scattered by 4 ms gave -11 549 ppm and left two sweeps uncorrected.
+        val dr = Drift.sequence(360000, arrivals(0.00196), DriftEstimate(0.0, -0.011549, 4.2e-3, 5, false))
+        assertEquals("sequence", dr.method)
+        assertTrue(dr.applied)
+        assertEquals(0.00196, dr.measured, 3e-6)
+    }
+
+    @Test fun cleanBandFitStillVetoesADisagreeingSequence() {
+        val clean = DriftEstimate(0.004, 0.004, 1e-4, 5, true)
+        assertEquals(clean, Drift.sequence(360000, arrivals(0.00196), clean))
     }
 }

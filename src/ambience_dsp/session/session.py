@@ -107,13 +107,15 @@ class MeasurementSession:
                                         distortion=dist))
 
     def add_sequence(self, recording: np.ndarray, fs: int, sequence: SweepSequence, label: str | None = None,
-                     channel: int | None = None) -> Measurement:
+                     channel: int | None = None, drift: DriftEstimate | None = None) -> Measurement:
         """One position measured with repeated sweeps in one playback (:class:`SweepSequence`).
 
         IRs are averaged coherently when their arrivals coincide (noise falls by 10·log10(N) dB);
         otherwise the per-sweep responses are power-averaged. Quality reports the spread between sweeps.
+        ``drift``: the stream's clock drift when something more accurate already measured it (the
+        excitation check's periodic parts share the playback); used instead of estimating it here.
         """
-        return self._append(self._sequence(recording, fs, sequence, label, channel))
+        return self._append(self._sequence(recording, fs, sequence, label, channel, drift))
 
     def add_top_up(self, label: str, recording: np.ndarray, fs: int, sequence: SweepSequence,
                    channel: int | None = None) -> Measurement:
@@ -126,12 +128,14 @@ class MeasurementSession:
         return self.measurements[i]
 
     def _sequence(self, recording: np.ndarray, fs: int, sequence: SweepSequence, label: str | None,
-                  channel: int | None) -> Measurement:
+                  channel: int | None, known: DriftEstimate | None = None) -> Measurement:
         nominal = sequence.sweep
         rec = condition(recording, fs, nominal.fs, channel)
         segs = sequence.segments(rec)
         dr = None
-        if self.config.compensate_drift:
+        if self.config.compensate_drift and known is not None:
+            dr = known
+        elif self.config.compensate_drift:
             bands = estimate_drift(nominal, segs[0], self.config.ir_length_s)
             # Peaks from roughly compensated (compact) IRs; their sweep-to-sweep slope is the whole drift.
             rough = nominal.stretched(bands.measured if abs(bands.measured) <= MAX_DRIFT else 0.0)

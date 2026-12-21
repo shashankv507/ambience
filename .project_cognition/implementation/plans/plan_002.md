@@ -49,7 +49,7 @@ PLAN_001 delivered the platform (M0–M2 code complete, M3/M4 still apply, carri
    - Band limit ~8 kHz with a phone mic.
    - Targeted top-ups (noise: shaped; repeatability: one more playback), merged level-aligned with random effects.
    - Fixed P1's two-sweep under-estimate by pooling the sweep-to-sweep variance over 1/3 octave.
-5. **P5 — Alternative excitations and the cross-excitation check.** ✅ Built 2026-12-21 (ADR_014); the on-device run is pending.
+5. **P5 — Alternative excitations and the cross-excitation check.** ✅ Done 2026-12-21 (ADR_014). On the TD-17/Thump, bass agrees across excitations; dense signals read lower in the treble (fits SBC) and higher in the low mids (cause not yet attributed). The gate for P6 is met for the treble. The device runs also exposed a drift bug: the sweeps went uncorrected (ADR_012 amendment).
    - Periodic pink noise (synchronous averaging) and a log multitone, with drift removed by resampling.
    - Distortion estimate from the sweep harmonics (review item 2.3b). On the real run it sits at the floor (~2 %).
    - Sweep vs noise vs multitone per region in one playback (Diagnostics "Test-sound check"), which tests the SBC hypothesis.

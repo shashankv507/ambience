@@ -137,11 +137,21 @@ def _refined_peak(ir: ImpulseResponse) -> float:
     return pos
 
 
+def clean_fit(bands: DriftEstimate) -> bool:
+    """Whether a band estimate passed its own tests (enough bands, arrivals on a line, plausible value),
+    whatever its size: only then may it overrule the sweep-to-sweep estimate."""
+    return bands.bands >= MIN_BANDS and bands.residual_s <= MAX_RESIDUAL_S and abs(bands.measured) <= MAX_DRIFT
+
+
 def sequence_drift(slot_samples: int, irs: list[ImpulseResponse], bands: DriftEstimate) -> DriftEstimate:
     """Drift from how far each sweep's arrival moves relative to its nominal slot (sweeps one slot apart).
 
     This measures the clock directly; the band fit also sees the speaker's group delay. Falls back to
-    ``bands`` when there is one sweep, when arrivals do not lie on a line, or when the two disagree."""
+    ``bands`` when there is one sweep, when arrivals do not lie on a line, or when a band fit that passed
+    its own tests disagrees. A band fit that failed them cannot veto: on the TD-17 link its arrivals
+    scattered by 2.6–4 ms and its −11 549 ppm overruled a correct 1961 ppm, leaving the sweeps uncorrected.
+    Two sweeps always lie on a line; within one playback the arrivals were steady (stability test), so
+    the pair is trusted rather than discarded."""
     if len(irs) < 2:
         return bands
     k = np.arange(len(irs)) * float(slot_samples)
@@ -149,7 +159,7 @@ def sequence_drift(slot_samples: int, irs: list[ImpulseResponse], bands: DriftEs
     slope, icept = np.polyfit(k, pk, 1)
     resid = float(np.sqrt(np.mean((pk - (slope * k + icept)) ** 2)))
     d = float(slope)
-    if abs(d) > MAX_DRIFT or resid > SEQUENCE_MAX_RESIDUAL or (bands.bands >= MIN_BANDS and
+    if abs(d) > MAX_DRIFT or resid > SEQUENCE_MAX_RESIDUAL or (clean_fit(bands) and
                                                                abs(d - bands.measured) > SEQUENCE_AGREEMENT):
         return bands
     applied = abs(d) >= MIN_DRIFT

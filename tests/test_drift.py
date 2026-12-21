@@ -6,7 +6,8 @@ from scipy import signal
 from ambience_dsp.core import FrequencyGrid
 from ambience_dsp.core.types import FrequencyResponse
 from ambience_dsp.measurement import LogSweep, SweepSequence
-from ambience_dsp.measurement.drift import MIN_DRIFT, estimate_drift
+from ambience_dsp.core.types import ImpulseResponse
+from ambience_dsp.measurement.drift import MIN_DRIFT, DriftEstimate, estimate_drift, sequence_drift
 from ambience_dsp.response import FractionalOctave
 from ambience_dsp.session import MeasurementSession, SessionConfig
 from ambience_dsp.sim import SimulatedRoom, simulate_recording
@@ -84,3 +85,26 @@ def test_sequence_measures_the_clock_and_averages_coherently():
     assert _band_err(m.response, ref.response, 31, 250) < 0.2
     assert _band_err(m.response, ref.response, 1000, 10000) < 0.1
     assert m.quality.ir_snr_db > ref.quality.ir_snr_db - 1.0    # coherent average still possible with drift
+
+
+def _arrivals(drift: float, n: int = 2, slot: int = 360000) -> list[ImpulseResponse]:
+    """IRs whose recording-sample peaks move by drift·slot per sweep (a single tap: no sub-sample part)."""
+    out = []
+    for i in range(n):
+        h = np.zeros(400)
+        h[100] = 1.0
+        out.append(ImpulseResponse(h, 48000, 100, None, meta={"source_peak_index": 90000 + round(i * slot * drift)}))
+    return out
+
+
+def test_a_failed_band_fit_cannot_veto_the_sweeps():
+    # The TD-17 case: band arrivals scattered by 4 ms gave -11 549 ppm and left two sweeps uncorrected.
+    failed = DriftEstimate(0.0, -0.011549, 4.2e-3, 5, False)
+    dr = sequence_drift(360000, _arrivals(0.00196), failed)
+    assert dr.method == "sequence" and dr.applied
+    assert dr.measured == pytest.approx(0.00196, abs=3e-6)
+
+
+def test_a_clean_band_fit_still_vetoes_a_disagreeing_sequence():
+    clean = DriftEstimate(0.004, 0.004, 1e-4, 5, True)
+    assert sequence_drift(360000, _arrivals(0.00196), clean) is clean

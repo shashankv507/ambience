@@ -2,6 +2,7 @@ package dev.ambience.acoustics.session
 
 import dev.ambience.acoustics.core.FrequencyResponse
 import dev.ambience.acoustics.core.Regions
+import dev.ambience.acoustics.measure.DriftEstimate
 import dev.ambience.acoustics.measure.LogSweep
 import dev.ambience.acoustics.measure.PeriodicAnalysis
 import dev.ambience.acoustics.measure.PeriodicExcitation
@@ -77,15 +78,23 @@ class ExcitationCheckResult(
 }
 
 object ExcitationCheck {
+    /** The playback's drift from the periodic parts (~0.1 ppm), for the sweeps sharing their stream; null if none applied. */
+    fun streamDrift(vararg parts: PeriodicResult): DriftEstimate? {
+        val applied = parts.map { it.drift }.filter { it.applied }
+        if (applied.isEmpty()) return null
+        val d = applied.map { it.drift }.average()
+        return DriftEstimate(d, d, applied.maxOf { it.residualS }, applied.sumOf { it.bands }, true, "periodic")
+    }
+
     fun run(plan: ExcitationCheckPlan, recording: DoubleArray, fs: Int, config: SessionConfig = SessionConfig()): ExcitationCheckResult {
         require(fs == plan.fs) { "recording rate $fs Hz differs from the check's ${plan.fs} Hz" }
         val cfg = config.copy(excitation = plan.sequence.sweep)
         val mean = recording.average()
         val rec = DoubleArray(recording.size) { recording[it] - mean }
         val (sRec, pRec, mRec) = plan.slices(rec)
-        val m = MeasurementSession(cfg).processSequence(sRec, plan.fs, plan.sequence)
         val pink = PeriodicAnalysis.analyse(plan.pink, pRec, cfg.compensateDrift)
         val mt = PeriodicAnalysis.analyse(plan.multitone, mRec, cfg.compensateDrift)
+        val m = MeasurementSession(cfg).processSequence(sRec, plan.fs, plan.sequence, known = streamDrift(pink, mt))
 
         val grid = m.response.freqs
         val pinkResp = Spectrum.irToResponse(pink.impulseResponse(cfg.irLengthS), grid, cfg.window)

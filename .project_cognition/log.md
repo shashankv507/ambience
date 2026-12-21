@@ -122,3 +122,11 @@ Append entries; do not edit or remove past entries.
   - Outlier rejection picks exactly the two sweeps found by eye in P4 (the sink-ramp first sweep and the mid glitch). That helps the mids (0.58 → 0.31 dB) and was mixed once (low mids 0.16 → 0.39).
 - Diagnostics "Test-sound check" (~39 s) runs sweep + pink + multitone in one playback and saves the recording. This is the SBC test, waiting for the phone.
 - Next on the device: install P1–P5, run the test-sound check on the TD-17/Thump, pull `measurements/excitation-*`. Its verdict gates P6: if pink and sweep differ, music-like excitation is worth building; if they agree, the smart sweep stays. Also pending: plan line, top-up, sweep length vs repeatability, Go 3 hall retest.
+
+## 2026-12-21 — Test-sound check on the device; drift veto bug
+- Five checks on the TD-17/Thump (one on the Voice performance mic, four on Auto) plus one accidental stability test. Results are in the ADR_014 results.
+- Bug found: in two-sweep sequences a failed band fit (−11 549 ppm, residual 4 ms) vetoed the correct sweep-to-sweep drift (1961 ppm), so normal measurements on this chain were not drift-corrected. Only a clean band fit may veto now. The check uses the periodic parts' drift for its sweeps. Python + Kotlin + tests; the goldens moved only in the check case (~0.07 ppm).
+- Findings: bass agrees across excitations. Dense signals read +1–2 dB in the low mids and lower in the treble (tones −2…−7 dB, fits SBC). The Voice performance mic suppresses steady noise, so the mic source is back on Auto.
+- Automation: a scrolled layout sent a tap to "Run stability test". Locate the button by its text from the uiautomator dump each time.
+- Recordings are in `data/device/` (gitignored).
+- Next: cable control measurement (attributes the low-mid lift); re-measure the room now that drift correction works; then P6 for the treble.

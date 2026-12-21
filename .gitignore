@@ -28,3 +28,6 @@ captures/
 
 # Kotlin
 .kotlin/
+
+# Device recordings pulled for analysis (large WAVs; not versioned)
+data/device/
